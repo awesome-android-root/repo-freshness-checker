@@ -12,7 +12,7 @@ const record = (days: number | null, archived = false, stars = 0): RepoRecord =>
   stars,
 });
 
-test("age buckets preserve Python boundaries", () => {
+test("age buckets preserve freshness boundaries", () => {
   assert.equal(bucketForDays(365), "active");
   assert.equal(bucketForDays(366), "aging");
   assert.equal(bucketForDays(1095), "aging");

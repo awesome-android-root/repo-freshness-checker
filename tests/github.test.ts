@@ -8,7 +8,7 @@ import {
   RateLimitCoordinator,
 } from "../src/github.ts";
 
-test("parses timestamps and classifies HTTP responses like Python", () => {
+test("parses timestamps and classifies HTTP responses", () => {
   assert.equal(parseTimestamp("2020-01-02T03:04:05Z")?.toISOString(), "2020-01-02T03:04:05.000Z");
   assert.equal(parseTimestamp("2020-02-30T03:04:05Z"), null);
   assert.equal(parseTimestamp(null), null);
