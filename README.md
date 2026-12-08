@@ -22,8 +22,8 @@ command-line interface.
 ### Install
 
 ```bash
-git clone https://github.com/awesome-android-root/scripts.git
-cd scripts/repo-freshness-checker
+git clone https://github.com/fynks/repo-freshness-checker.git
+cd repo-freshness-checker
 bun install
 ```
 

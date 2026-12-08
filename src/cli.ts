@@ -35,6 +35,8 @@ Options:
   -t, --token <token>    GitHub personal access token
       --save-token       Validate and save the supplied token
   -w, --workers <count>  Concurrent API workers (default: ${DEFAULT_WORKERS})
+      --port <port>       Browser app port (default: 4173)
+      --no-open           Start the browser app without opening a browser
   -h, --help             Show this help
       --version          Show the version
 `;

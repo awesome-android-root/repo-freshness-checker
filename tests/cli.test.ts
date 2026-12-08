@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { access, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { parseArgs, runCli } from "../src/cli.ts";
+import { HELP, parseArgs, runCli } from "../src/cli.ts";
 import type { ProcessResult } from "../src/types.ts";
 import { fakeClient, tempDir } from "./helpers.ts";
 
@@ -21,6 +21,8 @@ const failure: ProcessResult = {
 };
 
 test("parses options and rejects invalid values", () => {
+  assert.match(HELP, /--port <port>/);
+  assert.match(HELP, /--no-open/);
   assert.deepEqual(parseArgs(["--workers=2", "--format=both", "a.md"]), {
     action: "run",
     args: {
