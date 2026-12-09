@@ -1,4 +1,3 @@
-import { writeFile } from "node:fs/promises";
 import {
   ageDays,
   ageString,
@@ -6,8 +5,8 @@ import {
   STATUS_BUCKETS,
   STATUS_LABEL,
   summarize,
-} from "./classification.ts";
-import { VERSION } from "./constants.ts";
+} from "../core/classification.ts";
+import { VERSION } from "../constants.ts";
 import {
   escapeHtml,
   formatInteger,
@@ -15,9 +14,10 @@ import {
   safeJsonForScript,
   utcDate,
   utcMinute,
-} from "./format.ts";
-import type { ErrorRecord, RepoRecord } from "./types.ts";
-import type { ReportOptions } from "./report-markdown.ts";
+} from "../core/format.ts";
+import { writeTextAtomic } from "../storage/storage.ts";
+import type { ErrorRecord, RepoRecord } from "../core/types.ts";
+import type { ReportOptions } from "./markdown.ts";
 
 interface HtmlRow {
   num: number;
@@ -61,7 +61,11 @@ export async function generateHtmlReport(
   path: string,
   options: ReportOptions = {},
 ): Promise<void> {
-  await writeFile(path, renderHtmlReport(results, errors, options), "utf8");
+  await writeTextAtomic(
+    path,
+    renderHtmlReport(results, errors, options),
+    0o644,
+  );
 }
 
 export function renderHtmlReport(
@@ -141,7 +145,7 @@ export function renderHtmlReport(
     ? `<h2>Unreachable (${errors.length})</h2><div class="table-wrap"><table><thead><tr><th scope="col" class="num">#</th><th scope="col">Repository</th><th scope="col">Error</th></tr></thead><tbody>${errorRows}</tbody></table></div>`
     : "";
   const banner = options.cancelled
-    ? `<div class="banner">Incomplete report - the run was cancelled after ${summary.total} of ${options.total ?? summary.total} repositories were checked.</div>`
+    ? `<div class="banner">Incomplete report - the run was cancelled after ${summary.total} of ${options.total ?? summary.total} repositories were checked (${Math.max(0, (options.total ?? summary.total) - summary.total)} unprocessed).</div>`
     : "";
   const filterOptions = `<option value="all">All statuses</option>${STATUS_BUCKETS.map(([key, label]) => `<option value="${key}">${label}</option>`).join("")}<option value="unreachable">Unreachable</option>`;
   const html = `<!DOCTYPE html>
@@ -149,7 +153,7 @@ export function renderHtmlReport(
 <header><div><h1>Repository Freshness</h1><div class="sub">${formatInteger(summary.total)} repositories - generated ${utcMinute(now)} UTC</div></div><div class="spacer"></div><span class="health">${summary.healthLabel}</span></header>
 ${banner}<dl class="summary">${tiles}</dl><div class="bar">${bar}</div><div class="legend">${legend}</div><h2 id="repos">Repositories</h2>
 <div class="toolbar"><input type="search" id="search" placeholder="Filter by name, date or status..." aria-label="Filter repositories" autocomplete="off"><select id="filter" aria-label="Filter by status">${filterOptions}</select><button id="copy-links" type="button" disabled>Copy all links</button><span id="copy-status" class="copy-status" role="status" aria-live="polite"></span><span class="count" id="count"></span></div>
-<div class="table-wrap"><table><thead><tr><th scope="col" class="num" data-key="num">#</th><th scope="col" data-key="name">Repository</th><th scope="col" class="r" data-key="date">Last push</th><th scope="col" class="r age" data-key="days">Age</th><th scope="col" class="r" data-key="stars">Stars</th><th scope="col" data-key="label">Status</th></tr></thead><tbody id="body"></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th scope="col" class="num" data-key="num">#</th><th scope="col" data-key="name">Repository</th><th scope="col" class="r" data-key="date">Last push</th><th scope="col" class="r age" data-key="days">Age</th><th scope="col" class="r" data-key="stars">Stars</th><th scope="col" data-key="label">Status</th><th scope="col" data-key="origin">Source</th></tr></thead><tbody id="body"></tbody></table></div>
 ${errorSection}<footer>Repo Freshness Checker v${VERSION} | buckets by age of last push: Active &lt;1 yr | Aging 1-3 yrs | Old 3-5 yrs | Stale &gt;5 yrs | Archived | Unknown</footer></div>
 <script>window.__ROWS__ = ${safeJsonForScript(rows)};window.__sortKey='date';</script><script>${JS}</script></body></html>
 `;

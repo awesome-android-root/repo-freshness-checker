@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { writeTextAtomic } from "./storage.ts";
-import type { ConfigPaths } from "./types.ts";
+import type { ConfigPaths } from "../core/types.ts";
 
 export async function loadToken(paths: ConfigPaths): Promise<string> {
   try {
@@ -12,7 +12,10 @@ export async function loadToken(paths: ConfigPaths): Promise<string> {
   return process.env.GITHUB_TOKEN?.trim() ?? "";
 }
 
-export async function saveToken(token: string, paths: ConfigPaths): Promise<void> {
+export async function saveToken(
+  token: string,
+  paths: ConfigPaths,
+): Promise<void> {
   const trimmed = token.trim();
   if (!trimmed) throw new Error("Nothing to save");
   await writeTextAtomic(paths.token, trimmed, 0o600);

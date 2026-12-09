@@ -1,4 +1,3 @@
-import { writeFile } from "node:fs/promises";
 import {
   ageDays,
   ageString,
@@ -6,10 +5,11 @@ import {
   STATUS_BUCKETS,
   statusLabel,
   summarize,
-} from "./classification.ts";
-import { VERSION } from "./constants.ts";
-import { formatInteger, percent, utcDate, utcMinute } from "./format.ts";
-import type { ErrorRecord, RepoRecord, StatusKey } from "./types.ts";
+} from "../core/classification.ts";
+import { VERSION } from "../constants.ts";
+import { formatInteger, percent, utcDate, utcMinute } from "../core/format.ts";
+import { writeTextAtomic } from "../storage/storage.ts";
+import type { ErrorRecord, RepoRecord, StatusKey } from "../core/types.ts";
 
 const STATUS_ORDER: Record<StatusKey, number> = {
   old: 0,
@@ -32,7 +32,11 @@ export async function generateMarkdownReport(
   path: string,
   options: ReportOptions = {},
 ): Promise<void> {
-  await writeFile(path, renderMarkdownReport(results, errors, options), "utf8");
+  await writeTextAtomic(
+    path,
+    renderMarkdownReport(results, errors, options),
+    0o644,
+  );
 }
 
 export function renderMarkdownReport(
@@ -53,7 +57,7 @@ export function renderMarkdownReport(
   const summary = summarize(ordered, errors, now);
   const lines = [
     "# Repository Freshness\n",
-    `_${utcMinute(now)} UTC | ${summary.total} repositories checked_\n`,
+    `_${utcMinute(now)} UTC | ${summary.total} repositories in report_`,
     `**${summary.healthLabel}** - ${percent(summary.ratio)} of live repos were updated within the past year (${summary.fresh} of ${summary.live}).\n`,
     "| Status | Range | Count | Share |",
     "|:--|:--|--:|--:|",
@@ -109,10 +113,13 @@ export function renderMarkdownReport(
     );
     lines.push("");
   }
-  if (options.cancelled)
+  if (options.cancelled) {
+    const discovered = options.total ?? summary.total;
+    const remaining = Math.max(0, discovered - summary.total);
     lines.push(
-      `> **Incomplete report** - the run was cancelled after ${summary.total} of ${options.total ?? summary.total} repositories were checked.\n`,
+      `> **Incomplete report** - the run was cancelled after ${summary.total} of ${discovered} repositories were checked (${remaining} unprocessed).\n`,
     );
+  }
   lines.push(
     "---",
     `<sub>Repo Freshness Checker v${VERSION} | buckets by age of last push: Active &lt;1 yr | Aging 1-3 yrs | Old 3-5 yrs | Stale &gt;5 yrs | Archived | Unknown</sub>`,

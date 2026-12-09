@@ -1,8 +1,8 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { ConfigPaths } from "./types.ts";
+import type { ConfigPaths } from "./core/types.ts";
 
-export const VERSION = "2.5.0";
+export const VERSION = "3.0.0";
 export const API_BASE = "https://api.github.com";
 export const DEFAULT_WORKERS = 15;
 export const MIN_WORKERS = 1;
@@ -13,13 +13,13 @@ export const MAX_RETRIES = 3;
 export const SECONDARY_MIN_WAIT_SECONDS = 60;
 export const DAY_MS = 86_400_000;
 export const YEAR_DAYS = 365;
+export const DEFAULT_OUTPUT = "freshness_report";
 
 export function configPaths(home: string = homedir()): ConfigPaths {
   const directory = join(home, ".repo-freshness-checker");
   return {
     directory,
     token: join(directory, "token"),
-    gui: join(directory, "gui_config.json"),
   };
 }
 

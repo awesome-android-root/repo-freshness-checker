@@ -20,7 +20,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: 1.4.5
 
       - uses: actions/cache@v6
         with:
@@ -58,20 +58,32 @@ jobs:
           )"
           RELEASE_TAG="${RELEASE_DATE}-${NEXT_NUMBER}"
           echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
-          echo "Release tag: $RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Typecheck and test
+      - name: Typecheck, format check, and test
         run: |
           bun run typecheck
+          bun run format:check
           bun test
 
-      - name: Build native executable
+      - name: Verify compilation approaches
         run: |
-          bun run build:native
-          ./dist/repo-freshness-checker --version
-          install -Dm755 dist/repo-freshness-checker \
-            release/repo-freshness-checker-linux-x86_64
-          (cd release && sha256sum repo-freshness-checker-linux-x86_64 > SHA256SUMS)
+          # A: source runtime
+          bun run src/cli/main.ts --version
+          # B: Bun JIT executable
+          bun run build:bun-jit
+          ./dist/rfc-bun-jit --version
+          # C: Bun AOT - experimental; allowed to be unavailable
+          bun run build:bun-aot || echo "bun compile (AOT) unavailable - documented, not released"
+          # D: scriptc (the production build) + coverage gate
+          bun run coverage:native
+          bun run build:scriptc
+          ./dist/rfc-scriptc --version
+
+      - name: Build release executable
+        run: |
+          cp dist/rfc-scriptc dist/rfc
+          install -Dm755 dist/rfc release/rfc-linux-x86_64
+          (cd release && sha256sum rfc-linux-x86_64 > SHA256SUMS)
 
       - name: Create GitHub release
         env:
@@ -79,7 +91,7 @@ jobs:
           RELEASE_TAG: ${{ steps.release-version.outputs.tag }}
         run: |
           gh release create "$RELEASE_TAG" \
-            release/repo-freshness-checker-linux-x86_64 \
+            release/rfc-linux-x86_64 \
             release/SHA256SUMS \
             --target "$GITHUB_SHA" \
             --title "$RELEASE_TAG" \
