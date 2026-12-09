@@ -10,13 +10,9 @@
     "test": "bun test",
     "format": "bun fmt",
     "format:check": "bun fmt --check",
-    "build": "bun run build:scriptc && cp dist/rfc-scriptc dist/rfc",
-    "build:scriptc": "bun x scriptc build src/cli/main.ts -o dist/rfc-scriptc --strip --no-keep-llvm --strict",
-    "build:bun-jit": "bun build --compile ./src/cli/main.ts --outfile dist/rfc-bun-jit",
-    "build:bun-aot": "bun compile ./src/cli/main.ts --outfile dist/rfc-bun-aot",
+    "build": "bun x scriptc build src/cli/main.ts -o dist/rfc --strip --no-keep-llvm --strict",
     "coverage:native": "bun x scriptc coverage src/cli/main.ts --coverage=full",
-    "bench": "bun benchmarks/bench.ts",
-    "bench:builds": "bun benchmarks/compare-builds.ts"
+    "bench": "bun benchmarks/bench.ts"
   },
   "devDependencies": {
     "@scriptc/types": "0.5.2",

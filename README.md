@@ -120,9 +120,8 @@ markup; an incomplete run shows a cancellation banner with unprocessed counts.
 bun run typecheck     # strict TypeScript
 bun test              # 14 tests, all mocked - no network
 bun run format:check
-bun run coverage:native   # scriptc static-coverage report
-bun run bench         # in-process benchmarks
-bun run bench:builds  # build comparison (scriptc normal vs --strict, baselines)
+bun run coverage:native # scriptc static-coverage report
+bun run bench           # in-process benchmarks
 ```
 
 The release build compiles with scriptc's `--strict` mode (zero `any`,
@@ -135,21 +134,12 @@ Layout: `src/core` (extraction, github, processing, classification),
 `src/storage` (atomic writes, tokens). One entry point, one processing engine,
 zero runtime dependencies.
 
-## Native builds
+## Native build
 
-| Command                 | Approach                                            |
-| ----------------------- | --------------------------------------------------- |
-| `bun run start`         | Bun runtime (baseline)                              |
-| `bun run build:bun-jit` | `bun build --compile` -> `dist/rfc-bun-jit`         |
-| `bun run build:bun-aot` | `bun compile` (AOT; **not available in Bun 1.4.5**) |
-| `bun run build:scriptc` | scriptc -> `dist/rfc-scriptc` (release: `dist/rfc`) |
-
-Measured comparison (see `benchmarks/RESULTS.md` for the full table and
-methodology): scriptc produces a **3.2 MiB** binary with **1.6 ms** startup and
-**10 MiB** RSS versus 104 MiB / 14 ms / 29 MiB for the Bun JIT executable, so
-`dist/rfc` is the scriptc build. scriptc needs a C toolchain (`clang`; a
-`SCRIPTC_LINKER` override is supported) and compiles 100% of this program
-statically with zero compatibility warnings.
+`bun run build` uses scriptc's `--strict` mode to produce one standalone
+executable at `dist/rfc`. It requires a C toolchain (`clang`; a
+`SCRIPTC_LINKER` override is supported). The strict build reports two
+documented `SC6107` warnings for runtime-typed boundaries.
 
 Release CI (`.github/workflows/release-native.yml`) runs tests before building
 and publishes `rfc-linux-x86_64` with `SHA256SUMS`.

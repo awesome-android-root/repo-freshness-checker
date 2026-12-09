@@ -65,23 +65,14 @@ jobs:
           bun run format:check
           bun test
 
-      - name: Verify compilation approaches
+      - name: Build and verify native executable
         run: |
-          # A: source runtime
-          bun run src/cli/main.ts --version
-          # B: Bun JIT executable
-          bun run build:bun-jit
-          ./dist/rfc-bun-jit --version
-          # C: Bun AOT - experimental; allowed to be unavailable
-          bun run build:bun-aot || echo "bun compile (AOT) unavailable - documented, not released"
-          # D: scriptc (the production build) + coverage gate
           bun run coverage:native
-          bun run build:scriptc
-          ./dist/rfc-scriptc --version
+          bun run build
+          ./dist/rfc --version
 
       - name: Build release executable
         run: |
-          cp dist/rfc-scriptc dist/rfc
           install -Dm755 dist/rfc release/rfc-linux-x86_64
           (cd release && sha256sum rfc-linux-x86_64 > SHA256SUMS)
 
