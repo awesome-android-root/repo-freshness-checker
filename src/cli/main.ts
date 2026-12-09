@@ -213,6 +213,4 @@ async function main(): Promise<void> {
   }
 }
 
-const isEntryPoint = (): boolean => import.meta.main; // scriptc-allow SC6107 (import.meta is runtime module metadata)
-
-if (isEntryPoint()) await main();
+if (import.meta.main) await main();

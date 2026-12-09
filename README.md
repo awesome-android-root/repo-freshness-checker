@@ -124,10 +124,10 @@ bun run coverage:native # scriptc static-coverage report
 bun run bench           # in-process benchmarks
 ```
 
-The release build compiles with scriptc's `--strict` mode (zero `any`,
-untyped code or Node islands). Two runtime-typed boundaries - `fetch()`
-responses and `import.meta` - carry a `// scriptc-allow SC6107` comment with a
-written reason; everything else is 100% statically compiled.
+The release build compiles with scriptc's `--strict` mode and uses no Node
+islands. The `fetch()` response object is the sole runtime-typed boundary and
+carries a `// scriptc-allow SC6107` comment with its reason; everything else
+is statically compiled.
 
 Layout: `src/core` (extraction, github, processing, classification),
 `src/cli` (args + entry point), `src/reports` (markdown, html, atomic writer),
@@ -138,8 +138,8 @@ zero runtime dependencies.
 
 `bun run build` uses scriptc's `--strict` mode to produce one standalone
 executable at `dist/rfc`. It requires a C toolchain (`clang`; a
-`SCRIPTC_LINKER` override is supported). The strict build reports two
-documented `SC6107` warnings for runtime-typed boundaries.
+`SCRIPTC_LINKER` override is supported). The strict build reports one
+documented `SC6107` warning for the `fetch()` response boundary.
 
 Release CI (`.github/workflows/release-native.yml`) runs tests before building
 and publishes `rfc-linux-x86_64` with `SHA256SUMS`.
