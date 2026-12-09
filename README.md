@@ -1,299 +1,155 @@
-# repo-freshness-checker
+# rfc - repo freshness checker
 
-Checks GitHub repositories listed in Markdown files for their **last-push
-freshness** via the GitHub REST API and produces a sorted Markdown and/or
-standalone HTML report with health scores, star totals and freshness metrics.
-Runs concurrently for speed and offers a browser interface and a
-command-line interface.
+A small, fast, CLI-only tool that checks the GitHub repositories referenced in
+Markdown files for their **last-push freshness** (`pushed_at`) and writes a
+Markdown and/or standalone interactive HTML report with freshness buckets,
+health score and star totals.
 
-> The tool measures the age of a repository's **last push** (`pushed_at`), not
-> necessarily the age of the last commit on the default branch.
+No server, no browser app, no runtime dependencies - one executable.
 
-## Setup
+## Install (Linux)
 
-### Prerequisites
-
-- **Bun 1.4.5+**
-- **Git**
-- A GitHub token is optional for public repositories, but recommended for more
-  than a handful of checks.
-
-
-### Install
+Build from source (build-time deps only: Bun, clang, git - EndeavourOS/Arch
+shown):
 
 ```bash
-git clone https://github.com/fynks/repo-freshness-checker.git
+sudo pacman -S --needed bun clang git
+git clone https://github.com/awesome-android-root/repo-freshness-checker
 cd repo-freshness-checker
 bun install
+bun test            # verify
+bun run build       # native release binary -> dist/rfc
 ```
 
-Verify the installation:
+**Global install (all users)** - puts `rfc` on the system path:
 
 ```bash
-bun run typecheck
-bun test
+sudo install -Dm755 dist/rfc /usr/local/bin/rfc
+rfc --version
 ```
 
-## Token
-
-Any GitHub token works; public repositories need **no scopes at all**.
-Unauthenticated requests are capped at 60/hour, so a token is worth having for
-anything longer than a handful of repos.
-
-The token is validated against the API (`GET /user`) before checking starts, so
-an invalid or revoked token is reported immediately instead of failing once per
-repository. Tokens are stored at `~/.repo-freshness-checker/token` with `0600`
-permissions using an exclusively created temporary file and atomic rename.
-A token is **only** saved after GitHub has confirmed it, and it is **never**
-written to a log or report.
+**Per-user install** (no sudo):
 
 ```bash
-# Use an environment variable
-export GITHUB_TOKEN=<github_token>
-
-# Or validate and save a token for future runs
-bun run start -- README.md --token <github_token> --save-token
+install -Dm755 dist/rfc "$HOME/.local/bin/rfc"
+fish_add_path ~/.local/bin    # fish; bash/zsh: export PATH="$HOME/.local/bin:$PATH"
 ```
 
-Omit `--token` entirely to check public repositories without authentication.
+CI (`.github/workflows/release-native.yml`) runs the tests and uploads the
+same binary plus `SHA256SUMS` on every push - download the artifact, verify
+with `sha256sum -c SHA256SUMS`, and install it with either command above.
+
+The binary is x86_64 Linux/glibc and fully standalone - no Bun, Node or
+Python needed at run time.
 
 ## Use
 
-### CLI
-
 ```bash
-# Baseline: Markdown only
-bun run start -- README.md -o report.md -t <github_token>
-
-# Several category pages; duplicate repositories are checked once
-bun run start -- docs/apps-and-modules/*.md -o report.md -t <github_token>
-
-# HTML (standalone, sortable, filterable, themeable)
-bun run start -- docs/ -o report.html -f html -t <github_token>
-
-# Both formats from one run
-bun run start -- docs/ -o report -f both -t <github_token>
+rfc /home/apps-and-modules/ --md
+rfc /home/apps-and-modules/ --html
+rfc /home/apps-and-modules/ --both
 ```
 
-#### Output format rules
+| Command             | Output                  |
+| ------------------- | ----------------------- |
+| `rfc /path/ --md`   | `freshness_report.md`   |
+| `rfc /path/ --html` | `freshness_report.html` |
+| `rfc /path/ --both` | both reports            |
 
-| Invocation               | Files produced              |
-| ------------------------ | --------------------------- |
-| `-o report.md -f md`     | `report.md`                 |
-| `-o report.html -f html` | `report.html`               |
-| `-o report.md -f both`   | `report.md` + `report.html` |
-| `-o report.html -f both` | `report.md` + `report.html` |
+Markdown is the default when no format flag is given. Inputs may mix any number
+of files and directories; directories are scanned recursively for `.md` files
+(hidden files and folders are skipped) and duplicate repositories are checked
+once.
 
-The extension is derived from the **format**, not blindly from `-o`, so
-`-o report.html -f both` never writes both formats into the same file.
+A repository is recognized only where a real `https://github.com/owner/repo`
+URL appears (as a Markdown link target or written out in full); bare
+`owner/repo` text without a URL is **not** resolved. Nothing is cached between
+runs - for a weekly check every repository is re-checked live each time, which
+is exactly what a freshness report should show.
 
-#### Options
+```
+rfc <file-or-dir>... [--md | --html | --both] [options]
 
-- Positional `input_file` — one or more files **or** folders (folders are
-  expanded to their `.md` files recursively, ignoring hidden directories).
-- `-o` / `--output` — output base path (default `freshness_report`).
-- `-f` / `--format` — `md` (default), `html`, or `both`.
-- `-t` / `--token` — GitHub Personal Access Token (falls back to a saved token
-  or `$GITHUB_TOKEN`).
-- `--save-token` — persist the supplied token after a successful check.
-- `-w` / `--workers` — concurrent API workers (default **15**; validated to be
-  ≥ 1).
-
-#### Exit codes
-
-- `0` — completed and at least one repository was checked successfully.
-- `1` — every repository check failed.
-- `2` — token rejected / worker count invalid.
-- `130` — interrupted by `SIGINT` (a partial report is still written).
-
-### Browser app
-
-```bash
-bun run dev
-# Choose a port and do not open a browser automatically:
-bun src/main.ts --web --port 4173 --no-open
+-o, --output <path>    Report base path (default: freshness_report)
+-w, --workers <count>  Concurrent API workers (default: 15, max 50)
+-t, --token <token>    GitHub token (saved token, then $GITHUB_TOKEN)
+    --save-token       Validate and save the supplied token
 ```
 
-The app opens in your browser and binds only to `127.0.0.1`. Choose a folder;
-the app recursively reads only `.md` files and lists them so you can remove
-individual files before starting. The report filename defaults to the selected
-folder name (the format extension is added automatically); you can edit it.
-Set a token and worker count, then start or cancel a check. While it runs, the
-page shows only the live number of repositories checked out of the total; it
-does not display logs. File contents are sent to the local TypeScript server
-for processing.
+Exit codes: `0` ok, `1` every check failed, `2` usage/token error,
+`130` interrupted with Ctrl-C (a partial report is still written).
 
-The browser app uses the same bounded concurrency, GitHub API handling, token
-store, and report generators as the CLI. Existing saved tokens are used without
-being sent to the browser; entered tokens can optionally be saved securely.
-The page also shows the core API limit, remaining requests, and used requests
-from the latest token check.
-The app uses the browser's directory-upload picker and provides the generated
-reports as downloads; browser upload permissions do not allow writing back into
-the selected folder. The HTML report can be previewed in the page.
+## Token
+
+Public repositories need **no scopes**. Unauthenticated requests are capped at
+60/hour, so a token is worth having for anything beyond a handful of repos.
+
+```bash
+export GITHUB_TOKEN=<token>            # environment
+rfc list.md --md -t <token>            # per-invocation
+rfc list.md --md -t <token> --save-token   # validate and store
+```
+
+Tokens are stored at `~/.repo-freshness-checker/token` with `0600` permissions
+via atomic rename, only after GitHub has confirmed them, and never logged.
 
 ## Freshness classification
 
-| Status      | Last push age                 |
-| ----------- | ----------------------------- |
-| 🟢 Active   | ≤ 365 days                    |
-| 🟡 Aging    | > 365 and ≤ 3 × 365 days      |
-| 🟠 Old      | > 3 × 365 and ≤ 5 × 365 days  |
-| 🔴 Stale    | > 5 × 365 days                |
-| 📦 Archived | explicitly archived by GitHub |
-| ❓ Unknown  | reachable but no `pushed_at`  |
+| Status   | Last push age                |
+| -------- | ---------------------------- |
+| Active   | < 1 yr                       |
+| Aging    | 1-3 yrs                      |
+| Old      | 3-5 yrs                      |
+| Stale    | 5+ yrs                       |
+| Archived | archived on GitHub           |
+| Unknown  | reachable but no `pushed_at` |
 
-A missing timestamp is **not** interpreted as inactivity or archival.
-
-## Health score
-
-Share of **live** repositories (reachable, not archived, not unknown) updated
-within the last year:
-
-- 🟢 **Excellent** — ≥ 90%
-- 🟡 **Fair** — ≥ 70%
-- 🟠 **Poor** — ≥ 40%
-- 🔴 **Critical** — < 40%
-
-Archived and Unknown repositories are excluded from the denominator.
+Health score = share of live repos (reachable, not archived/unknown) pushed
+within the last year: Excellent >= 90%, Fair >= 70%, Poor >= 40%, Critical below.
 
 ## HTML report
 
-Standalone, dependency-free, works from `file://`:
+Standalone, dependency-free, works from `file://`: sortable columns, live
+search, status filter, copy-links button. All data is rendered via
+`textContent` (never `innerHTML`) so hostile repository names cannot inject
+markup; an incomplete run shows a cancellation banner with unprocessed counts.
 
-- sortable columns, live text search, status filter, **Clear Filters**;
-- light/dark toggle that remembers the choice and respects the OS colour
-  scheme when no choice is saved;
-- horizontal-scroll wrapper so all columns stay reachable on narrow screens;
-- repository names and error strings are rendered via `textContent` (never
-  `innerHTML`) so even malicious-looking data cannot inject markup;
-- a banner marks **incomplete** reports produced by cancellation or
-  interruption.
-
-## Architecture
-
-Strict TypeScript is split into focused modules without a UI framework:
-
-- `src/classification.ts` — age buckets, health scores, and summary statistics.
-- `src/extraction.ts` — Markdown discovery, GitHub URL parsing, deduplication.
-- `src/github.ts` — fetch client, response classification, and interruptible
-  rate-limit coordination.
-- `src/processing.ts` — bounded concurrent workers, retries, and cancellation.
-- `src/report-markdown.ts` / `src/report-html.ts` — report generation.
-- `src/cli.ts` / `src/web-server.ts` / `src/web-page.ts` — CLI and browser app.
-- `src/storage.ts` / `src/preferences.ts` / `src/tokens.ts` — safe local storage.
-
-### Concurrency & rate limits
-
-- A fixed pool of async workers reuses the native fetch stack; at most the
-  configured number of checks run concurrently.
-- A `RateLimitCoordinator` tracks rate-limit state from response headers;
-  cooldowns are interruptible by cancellation.
-- Primary (`403` / remaining `0`, `429`) and secondary (`Retry-After`,
-  exponential back-off) limits are distinguished from ordinary permission errors
-  (`401`, `403` without rate-limit signals, `404`, `451`), which are **not**
-  retried.
-- Each worker takes the next repository from a shared index, keeping the number
-  of in-flight checks and scheduling memory bounded for large lists.
-- Cancellation stops scheduling immediately, aborts in-flight fetches and
-  cooldowns, and **preserves every completed result**; the browser app shows
-  **Cancelled** and the report is marked incomplete.
-
-## Build
-
-### Native binary
-
-`scriptc` is installed as a development dependency. Build a host-platform
-executable with:
+## Development
 
 ```bash
-bun run build:native
-./dist/repo-freshness-checker --version
-./dist/repo-freshness-checker README.md -o report.html -f html
+bun run typecheck     # strict TypeScript
+bun test              # 14 tests, all mocked - no network
+bun run format:check
+bun run coverage:native   # scriptc static-coverage report
+bun run bench         # in-process benchmarks
+bun run bench:builds  # build comparison (scriptc normal vs --strict, baselines)
 ```
 
-The native executable no longer requires a separate ICU data file; locale-independent
-formatting is used instead. `dist/main.ll` is intermediate LLVM IR and is not
-needed at runtime (use `--no-keep-llvm` to omit it). For smaller executables,
-add `--strip` to the build command.
+The release build compiles with scriptc's `--strict` mode (zero `any`,
+untyped code or Node islands). Two runtime-typed boundaries - `fetch()`
+responses and `import.meta` - carry a `// scriptc-allow SC6107` comment with a
+written reason; everything else is 100% statically compiled.
 
-On Linux, install it for your user so it is available as a command:
+Layout: `src/core` (extraction, github, processing, classification),
+`src/cli` (args + entry point), `src/reports` (markdown, html, atomic writer),
+`src/storage` (atomic writes, tokens). One entry point, one processing engine,
+zero runtime dependencies.
 
-```bash
-install -Dm755 dist/repo-freshness-checker \
-  "$HOME/.local/bin/repo-freshness-checker"
-```
+## Native builds
 
-Keep `~/.local/bin` on your `PATH`. To install it for all users instead, put
-the executable in `/usr/local/bin` with the same permissions (this requires
-administrator access).
+| Command                 | Approach                                            |
+| ----------------------- | --------------------------------------------------- |
+| `bun run start`         | Bun runtime (baseline)                              |
+| `bun run build:bun-jit` | `bun build --compile` -> `dist/rfc-bun-jit`         |
+| `bun run build:bun-aot` | `bun compile` (AOT; **not available in Bun 1.4.5**) |
+| `bun run build:scriptc` | scriptc -> `dist/rfc-scriptc` (release: `dist/rfc`) |
 
-The build needs scriptc's supported native toolchain for your platform
-(typically Clang on Linux/macOS and MSVC on Windows). For a fully static Linux
-binary, use:
+Measured comparison (see `benchmarks/RESULTS.md` for the full table and
+methodology): scriptc produces a **3.2 MiB** binary with **1.6 ms** startup and
+**10 MiB** RSS versus 104 MiB / 14 ms / 29 MiB for the Bun JIT executable, so
+`dist/rfc` is the scriptc build. scriptc needs a C toolchain (`clang`; a
+`SCRIPTC_LINKER` override is supported) and compiles 100% of this program
+statically with zero compatibility warnings.
 
-```bash
-bun run build:native:static
-```
-
-### Manual GitHub release
-
-From the repository's **Actions** tab, run [Release native binary](../.github/workflows/release-native.yml).
-The workflow automatically creates a UTC release tag in `YYYY.MM.DD-N` format,
-incrementing `N` after the highest existing tag for that date (for example,
-`2026.12.08-1`). It tests and builds on `ubuntu-latest`, then publishes the
-Linux x86_64 executable and its `SHA256SUMS` file. Bun dependencies and
-scriptc's build cache are restored between runs.
-
-Static linking requires the platform's static C libraries and may not support
-host/user/group lookups.
-
-### Linux with Zig
-
-If Clang is unavailable, Zig can provide the C toolchain. Create an executable
-`zig-cc` wrapper:
-
-```sh
-#!/bin/sh
-if [ "$1" = "-target" ] && [ "$2" = "x86_64-unknown-linux-gnu" ]; then
-  shift 2
-  exec zig cc -target x86_64-linux-gnu "$@"
-fi
-exec zig cc "$@"
-```
-
-Then build with a versioned glibc target:
-
-```bash
-chmod +x zig-cc
-SCRIPTC_LINKER="$PWD/zig-cc" SCRIPTC_TARGET=x86_64-linux-gnu.2.34 bun run build:native
-```
-
-The source configuration in `src/tsconfig.json` keeps the project strict while
-disabling two checks that scriptc 0.5.1 cannot adopt through `extends`; the root
-`tsconfig.json` remains the stricter editor/test configuration.
-
-## Testing
-
-```bash
-bun test                # TypeScript unit, integration
-bun run typecheck       # strict TypeScript, including tests and benchmarks
-bun run format          # format with Bun
-bun run format:check    # verify formatting with Bun
-bun run coverage        # TypeScript test coverage
-bun run bench 10000     # deterministic extraction/classification/worker benchmark
-```
-
-The TypeScript suite covers classification boundaries, extraction, API response
-and rate-limit handling, bounded processing, cancellation, report safety, CLI
-exit codes, storage permissions, browser app requests. Tests use fake clients and never contact GitHub.
-
-## Limitations
-
-- The browser app requires Bun and a local browser; use the CLI for pipes and
-  headless jobs. Saving beside the inputs requires a browser with the File
-  System Access API.
-- Native builds currently target the host platform; no cross-compiled release
-  matrix is provided.
-- GitHub's undocumented secondary-limit behaviour can only be approximated from
-  response headers; the tool follows GitHub's documented handling rules.
+Release CI (`.github/workflows/release-native.yml`) runs tests before building
+and publishes `rfc-linux-x86_64` with `SHA256SUMS`.

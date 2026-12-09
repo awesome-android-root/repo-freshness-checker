@@ -1,4 +1,4 @@
-import { DAY_MS, YEAR_DAYS } from "./constants.ts";
+import { DAY_MS, YEAR_DAYS } from "../constants.ts";
 import type {
   DisplayStatus,
   ErrorRecord,
@@ -9,7 +9,9 @@ import type {
 } from "./types.ts";
 
 export type { Summary } from "./types.ts";
-export const STATUS_BUCKETS: ReadonlyArray<readonly [StatusKey, DisplayStatus, string]> = [
+export const STATUS_BUCKETS: ReadonlyArray<
+  readonly [StatusKey, DisplayStatus, string]
+> = [
   ["active", "Active", "< 1 yr"],
   ["aging", "Aging", "1-3 yrs"],
   ["old", "Old", "3-5 yrs"],
@@ -26,12 +28,18 @@ export const STATUS_LABEL: Record<StatusKey, DisplayStatus> = {
   unknown: "Unknown",
 };
 
-export function ageDays(record: Pick<RepoRecord, "date">, now: Date): number | null {
+/** Human-readable label for how metadata was obtained this run. */
+export function ageDays(
+  record: Pick<RepoRecord, "date">,
+  now: Date,
+): number | null {
   return record.date === null
     ? null
     : Math.max(0, Math.floor((now.getTime() - record.date.getTime()) / DAY_MS));
 }
-export function bucketForDays(days: number): Exclude<StatusKey, "archived" | "unknown"> {
+export function bucketForDays(
+  days: number,
+): Exclude<StatusKey, "archived" | "unknown"> {
   return days > 5 * YEAR_DAYS
     ? "stale"
     : days > 3 * YEAR_DAYS
@@ -48,8 +56,13 @@ export function bucket(
   const days = ageDays(record, now);
   return days === null ? "unknown" : bucketForDays(days);
 }
-export function statusLabel(days: number | null, archived: boolean): DisplayStatus {
-  return STATUS_LABEL[archived ? "archived" : days === null ? "unknown" : bucketForDays(days)];
+export function statusLabel(
+  days: number | null,
+  archived: boolean,
+): DisplayStatus {
+  return STATUS_LABEL[
+    archived ? "archived" : days === null ? "unknown" : bucketForDays(days)
+  ];
 }
 export function ageString(days: number): string {
   if (days <= 0) return "today";
@@ -61,13 +74,17 @@ export function ageString(days: number): string {
       ? `${months}m`
       : `${Math.trunc(days)}d`;
 }
-export function groupErrors(errors: readonly ErrorRecord[]): Record<string, number> {
+export function groupErrors(
+  errors: readonly ErrorRecord[],
+): Record<string, number> {
   const counts = new Map<string, number>();
   for (const error of errors) {
     const key = error.error || "Unknown error";
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
-  return Object.fromEntries([...counts].sort(([a, ac], [b, bc]) => bc - ac || a.localeCompare(b)));
+  return Object.fromEntries(
+    [...counts].sort(([a, ac], [b, bc]) => bc - ac || a.localeCompare(b)),
+  );
 }
 
 export function summarize(
