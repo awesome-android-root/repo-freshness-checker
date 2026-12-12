@@ -175,6 +175,9 @@ export async function processRepos(
         if (info === undefined) continue;
         infos[item.index] = info;
         if (!info.ok && info.retry && item.retries < maxRetries) {
+          // Not final yet: until the retry is answered, it is unprocessed. A
+          // cancellation during the wait must not record it as failed.
+          infos[item.index] = undefined;
           retrying.push({ ...item, retries: item.retries + 1 });
           delay ??= { info, retries: item.retries };
         }

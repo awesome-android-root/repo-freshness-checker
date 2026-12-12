@@ -10,7 +10,12 @@ import type {
 
 /** A Markdown document as text, labelled by its path for the results table. */
 export interface Doc {
+  /** Unique per import; keys, selection, and removal use this. */
+  readonly id: string;
+  /** Display label, unique within an import (e.g. `README (2).md`). */
   readonly source: string;
+  /** Name and content: identical re-selections match. */
+  readonly signature: string;
   readonly text: string;
   readonly bytes: number;
 }
@@ -32,7 +37,16 @@ const MARKDOWN = /\.md$/i;
 
 async function readOne(file: File, problems: string[]): Promise<Doc | null> {
   try {
-    return { source: file.name, text: await file.text(), bytes: file.size };
+    const text = await file.text();
+    return {
+      id: crypto.randomUUID(),
+      source: file.name,
+      // Name plus exact content: the same file re-selected is a duplicate,
+      // while a different file that happens to share a name is kept.
+      signature: `${file.name}\u0000${text}`,
+      text,
+      bytes: file.size,
+    };
   } catch {
     problems.push(`Cannot read ${file.name}`);
     return null;
@@ -57,6 +71,21 @@ export async function readMarkdown(files: readonly File[]): Promise<Imported> {
       .sort((a, b) => a.source.localeCompare(b.source)),
     problems,
   };
+}
+
+/**
+ * A label not already in `taken`: `README.md`, then `README (2).md`, and so on.
+ * Two files with the same name stay distinguishable in the results.
+ */
+export function uniqueLabel(name: string, taken: ReadonlySet<string>): string {
+  if (!taken.has(name)) return name;
+  const dot = name.lastIndexOf(".");
+  const base = dot > 0 ? name.slice(0, dot) : name;
+  const ext = dot > 0 ? name.slice(dot) : "";
+  for (let n = 2; ; n += 1) {
+    const candidate = `${base} (${n})${ext}`;
+    if (!taken.has(candidate)) return candidate;
+  }
 }
 
 export function preview(imported: Imported): Preview {

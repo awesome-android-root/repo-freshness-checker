@@ -137,7 +137,7 @@ export function PreviewStep({
 }: {
   preview: Preview;
   onClear: () => void;
-  onRemove: (sources: readonly string[]) => void;
+  onRemove: (ids: readonly string[]) => void;
   disabled: boolean;
 }) {
   const { docs, repos, problems, matched } = preview;
@@ -145,16 +145,16 @@ export function PreviewStep({
   // Only files that are still loaded can be selected, so a removed file cannot
   // be removed twice.
   const selected = docs
-    .filter((doc) => picked.has(doc.source))
-    .map((doc) => doc.source);
+    .filter((doc) => picked.has(doc.id))
+    .map((doc) => doc.id);
   const bytes = docs.reduce((sum, doc) => sum + doc.bytes, 0);
   const large = docs.length > LARGE_IMPORT.files || bytes > LARGE_IMPORT.bytes;
 
-  const toggle = (source: string): void =>
+  const toggle = (id: string): void =>
     setPicked((previous) => {
       const next = new Set(previous);
-      if (next.has(source)) next.delete(source);
-      else next.add(source);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
       return next;
     });
   const removeSelected = (): void => {
@@ -227,13 +227,13 @@ export function PreviewStep({
                 repo.sources.includes(doc.source),
               ).length;
               return (
-                <li key={doc.source} className="items-center">
+                <li key={doc.id} className="items-center">
                   <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
                     <input
                       type="checkbox"
-                      checked={picked.has(doc.source)}
+                      checked={picked.has(doc.id)}
                       disabled={disabled}
-                      onChange={() => toggle(doc.source)}
+                      onChange={() => toggle(doc.id)}
                     />
                     <span className="mono t-meta min-w-0 break-all">
                       {doc.source}
@@ -254,7 +254,7 @@ export function PreviewStep({
                     variant="ghost"
                     disabled={disabled}
                     aria-label={`Remove ${doc.source}`}
-                    onClick={() => onRemove([doc.source])}
+                    onClick={() => onRemove([doc.id])}
                   >
                     <Trash2 size={13} aria-hidden="true" />
                   </Button>

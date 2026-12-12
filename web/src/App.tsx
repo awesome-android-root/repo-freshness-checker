@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "preact/hooks";
 import { DEFAULT_BATCH, VERSION } from "../../src/constants.ts";
 import { GitFork, Moon, Sun } from "lucide-preact";
-import { preview, readMarkdown, saveReports, type Imported } from "./model.ts";
+import {
+  preview,
+  readMarkdown,
+  saveReports,
+  uniqueLabel,
+  type Imported,
+} from "./model.ts";
 import { useScan } from "./useScan.ts";
 import { Stepper, type Stage, type StageState } from "./Stepper.tsx";
 import type { RepoRecord } from "../../src/core/types.ts";
@@ -57,11 +63,18 @@ export function App() {
   const ingest = useCallback(async (files: readonly File[]): Promise<void> => {
     const next = await readMarkdown(files);
     setImported((previous) => {
-      const known = new Set(previous.docs.map((doc) => doc.source));
-      const fresh = next.docs.filter((doc) => !known.has(doc.source));
+      const known = new Set(previous.docs.map((doc) => doc.signature));
+      const fresh = next.docs.filter((doc) => !known.has(doc.signature));
       const duplicates = next.docs.length - fresh.length;
+      // Labels stay unique: a second README.md is shown as `README (2).md`.
+      const taken = new Set(previous.docs.map((doc) => doc.source));
+      const labelled = fresh.map((doc) => {
+        const source = uniqueLabel(doc.source, taken);
+        taken.add(source);
+        return { ...doc, source };
+      });
       return {
-        docs: [...previous.docs, ...fresh],
+        docs: [...previous.docs, ...labelled],
         problems: [
           ...previous.problems,
           ...next.problems,
@@ -73,10 +86,10 @@ export function App() {
     });
   }, []);
 
-  const removeDocs = useCallback((sources: readonly string[]): void => {
-    const gone = new Set(sources);
+  const removeDocs = useCallback((ids: readonly string[]): void => {
+    const gone = new Set(ids);
     setImported((previous) => ({
-      docs: previous.docs.filter((doc) => !gone.has(doc.source)),
+      docs: previous.docs.filter((doc) => !gone.has(doc.id)),
       problems: previous.problems,
     }));
   }, []);

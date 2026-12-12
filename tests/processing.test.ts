@@ -205,3 +205,34 @@ test("a mixed batch re-sends only the retryable repository, once per success", a
   );
   lossless(outcome, 3);
 });
+
+test("cancelling during a retry wait leaves the repository unprocessed, not failed", async () => {
+  const controller = new AbortController();
+  let calls = 0;
+  const client = fakeClient({
+    fetchBatch: async (batch) => {
+      calls += 1;
+      return { infos: batch.map(limited), meta: meta() };
+    },
+  });
+  const outcome = await processRepos(
+    repos.slice(0, 1),
+    processOptions({
+      client,
+      batchSize: 1,
+      maxRetries: 3,
+      signal: controller.signal,
+      // The user cancels while the rate-limit wait is running.
+      sleep: async () => {
+        controller.abort();
+      },
+    }),
+  );
+  // One request was made; the retry was never sent, and the failure was not
+  // final, so it must not be reported as "retries exhausted".
+  assert.equal(calls, 1);
+  assert.equal(outcome.cancelled, true);
+  assert.equal(outcome.results.length, 0);
+  assert.equal(outcome.errors.length, 0);
+  assert.equal(outcome.unprocessed, 1);
+});
