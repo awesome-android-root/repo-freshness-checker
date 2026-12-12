@@ -8,7 +8,6 @@ import {
 } from "../core/classification.ts";
 import { VERSION } from "../constants.ts";
 import { formatInteger, percent, utcDate, utcMinute } from "../core/format.ts";
-import { writeTextAtomic } from "../storage/storage.ts";
 import type { ErrorRecord, RepoRecord, StatusKey } from "../core/types.ts";
 
 const STATUS_ORDER: Record<StatusKey, number> = {
@@ -24,19 +23,6 @@ export interface ReportOptions {
   cancelled?: boolean;
   total?: number;
   now?: Date;
-}
-
-export async function generateMarkdownReport(
-  results: readonly RepoRecord[],
-  errors: readonly ErrorRecord[],
-  path: string,
-  options: ReportOptions = {},
-): Promise<void> {
-  await writeTextAtomic(
-    path,
-    renderMarkdownReport(results, errors, options),
-    0o644,
-  );
 }
 
 export function renderMarkdownReport(

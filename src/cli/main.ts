@@ -1,12 +1,13 @@
-import { DEFAULT_CONFIG_PATHS, MAX_RETRIES, VERSION } from "../constants.ts";
+import { DEFAULT_CONFIG_PATHS } from "./config.ts";
+import { MAX_RETRIES, VERSION } from "../constants.ts";
 import { HELP, parseArgs, type CliArgs, type ParseResult } from "./args.ts";
 import { errorMessage } from "../core/errors.ts";
-import { expandInputPaths, extractRepos } from "../core/extraction.ts";
+import { expandInputPaths, extractRepos } from "./files.ts";
 import { formatInteger } from "../core/format.ts";
 import { makeGitHubClient, type GitHubClient } from "../core/github.ts";
 import { processRepos } from "../core/processing.ts";
 import { sleep } from "../core/time.ts";
-import { writeReports, resolveOutputPaths } from "../reports/writer.ts";
+import { writeReports, resolveOutputPaths } from "../reports/files.ts";
 import { loadToken, saveToken } from "../storage/tokens.ts";
 import type { ConfigPaths, RateLimitInfo } from "../core/types.ts";
 

@@ -89,6 +89,33 @@ test("cancellation preserves completed work and empty input is valid", async () 
   assert.equal(outcome.cancelled, true);
   assert.ok(outcome.results.length > 0 && outcome.unprocessed > 0);
   lossless(outcome, repos.length);
+  // A request aborted mid-flight reported as a failure is not an unreachable
+  // repository: it was never checked, so it must stay unprocessed.
+  const aborting = new AbortController();
+  const abortClient = fakeClient({
+    fetchRepo: async () => {
+      aborting.abort();
+      return {
+        ok: false,
+        error: "Cancelled",
+        meta: meta(),
+        retry: undefined,
+      };
+    },
+  });
+  const aborted = await processRepos(
+    repos,
+    processOptions({
+      client: abortClient,
+      maxWorkers: 4,
+      signal: aborting.signal,
+    }),
+  );
+  assert.equal(aborted.cancelled, true);
+  assert.equal(aborted.errors.length, 0);
+  assert.equal(aborted.results.length, 0);
+  assert.equal(aborted.unprocessed, repos.length);
+  lossless(aborted, repos.length);
   assert.deepEqual(await processRepos([], processOptions({ client })), {
     results: [],
     errors: [],

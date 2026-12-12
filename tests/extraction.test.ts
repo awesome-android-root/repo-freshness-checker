@@ -2,13 +2,12 @@ import assert from "node:assert/strict";
 import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
+import { dedupeRepos, parseRepos } from "../src/core/extraction.ts";
 import {
-  dedupeRepos,
   expandInputPaths,
   extractRepos,
   findMarkdownFiles,
-  parseRepos,
-} from "../src/core/extraction.ts";
+} from "../src/cli/files.ts";
 import { tempDir } from "./helpers.ts";
 
 test("normalizes GitHub URLs and rejects website routes", () => {

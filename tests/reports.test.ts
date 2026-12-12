@@ -3,12 +3,12 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { bucketForDays, statusLabel } from "../src/core/classification.ts";
-import { generateHtmlReport } from "../src/reports/html.ts";
 import {
+  generateHtmlReport,
   generateMarkdownReport,
-  renderMarkdownReport,
-} from "../src/reports/markdown.ts";
-import { resolveOutputPaths } from "../src/reports/writer.ts";
+  resolveOutputPaths,
+} from "../src/reports/files.ts";
+import { renderMarkdownReport } from "../src/reports/markdown.ts";
 import type { RepoRecord } from "../src/core/types.ts";
 import { tempDir } from "./helpers.ts";
 

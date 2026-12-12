@@ -1,5 +1,6 @@
 import {
   API_BASE,
+  API_VERSION,
   REQUEST_TIMEOUT_MS,
   SECONDARY_MIN_WAIT_SECONDS,
   TOKEN_TIMEOUT_MS,
@@ -32,6 +33,25 @@ export interface GitHubClient {
 interface FetchInit {
   headers: Array<[string, string]>;
   signal: AbortSignal;
+}
+
+/**
+ * Browsers forbid a script from setting `User-Agent`, so the header is only
+ * added where the runtime controls it. Detection is done without touching the
+ * filesystem or any Node-only API so this module stays browser-safe.
+ */
+const HAS_CONTROLLED_USER_AGENT: boolean =
+  typeof navigator === "undefined" || navigator.userAgent === undefined;
+
+function requestHeaders(token: string): Array<[string, string]> {
+  const headers: Array<[string, string]> = [
+    ["Accept", "application/vnd.github+json"],
+    ["X-GitHub-Api-Version", API_VERSION],
+  ];
+  if (HAS_CONTROLLED_USER_AGENT)
+    headers.push(["User-Agent", `RepoFreshnessChecker/${VERSION}`]);
+  if (token) headers.push(["Authorization", `Bearer ${token}`]);
+  return headers;
 }
 
 /** Response of one HTTP request; headers resolved once at the boundary. */
@@ -104,12 +124,7 @@ async function request( // scriptc-allow SC6107 (fetch() response objects are ru
   const signal = externalSignal
     ? AbortSignal.any([externalSignal, AbortSignal.timeout(timeoutMs)])
     : AbortSignal.timeout(timeoutMs);
-  const headers: Array<[string, string]> = [
-    ["Accept", "application/vnd.github.v3+json"],
-    ["User-Agent", `RepoFreshnessChecker/${VERSION}`],
-  ];
-  if (token) headers.push(["Authorization", `Bearer ${token}`]);
-  const init: FetchInit = { headers, signal };
+  const init: FetchInit = { headers: requestHeaders(token), signal };
   const response = await fetch(url, init);
   return {
     status: response.status,

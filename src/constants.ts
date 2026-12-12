@@ -1,8 +1,10 @@
-import { homedir } from "node:os";
-import { join } from "node:path";
-import type { ConfigPaths } from "./core/types.ts";
-
-export const VERSION = "3.0.0";
+/**
+ * Shared configuration that is safe in any runtime (Node, Bun, browser).
+ *
+ * Node-only configuration lives in `src/cli/config.ts` so that importing this
+ * module never pulls `node:*` into the browser dependency graph.
+ */
+export const VERSION = "3.1.0";
 export const API_BASE = "https://api.github.com";
 export const DEFAULT_WORKERS = 15;
 export const MIN_WORKERS = 1;
@@ -15,12 +17,9 @@ export const DAY_MS = 86_400_000;
 export const YEAR_DAYS = 365;
 export const DEFAULT_OUTPUT = "freshness_report";
 
-export function configPaths(home: string = homedir()): ConfigPaths {
-  const directory = join(home, ".repo-freshness-checker");
-  return {
-    directory,
-    token: join(directory, "token"),
-  };
-}
-
-export const DEFAULT_CONFIG_PATHS = configPaths();
+/**
+ * Pinned REST API version. GitHub selects this version when the header is
+ * present; see
+ * https://docs.github.com/en/rest/about-the-rest-api/api-versions
+ */
+export const API_VERSION = "2022-11-28";

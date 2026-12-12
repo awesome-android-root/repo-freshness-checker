@@ -29,13 +29,17 @@ export interface ProcessOptions {
 type PairOutcome =
   | { kind: "ok"; record: RepoRecord }
   | { kind: "error"; record: ErrorRecord }
-  | { kind: "cancelled" };
+  | { kind: "cancelled" }
+  /** Aborted mid-request: no real check happened, so it stays unprocessed. */
+  | { kind: "aborted" };
 
 /**
  * Check repositories with a bounded worker pool over one shared iterator.
  *
  * Lossless invariant: discovered = results + errors + unprocessed. Worker
  * exceptions become ErrorRecords so one bad repository cannot end the run.
+ * On cancellation, only genuinely completed checks are counted; outcomes that
+ * raced the abort stay in `unprocessed`.
  */
 export async function processRepos(
   repos: readonly RepoPair[],
@@ -77,6 +81,10 @@ export async function processRepos(
       if (signal !== null && signal.aborted) return { kind: "cancelled" };
 
       const info = await client.fetchRepo(pair.owner, pair.repo, signal);
+      // An aborted request is not an outcome: the repository was never really
+      // checked, so it belongs to the unprocessed accounting, not to errors.
+      if (!info.ok && signal !== null && signal.aborted)
+        return { kind: "aborted" };
       coordinator.noteResponse(info.meta);
 
       if (info.ok)
@@ -136,6 +144,7 @@ export async function processRepos(
         };
       }
       if (outcome.kind === "cancelled") return;
+      if (outcome.kind === "aborted") return;
       if (outcome.kind === "ok") results.push(outcome.record);
       else errors.push(outcome.record);
       processed += 1;
