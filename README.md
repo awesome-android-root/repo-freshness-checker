@@ -1,145 +1,81 @@
 # rfc - repo freshness checker
 
-A small, fast, CLI-only tool that checks the GitHub repositories referenced in
-Markdown files for their **last-push freshness** (`pushed_at`) and writes a
-Markdown and/or standalone interactive HTML report with freshness buckets,
-health score and star totals.
+A static single-page app (Preact 11 + Vite) that checks how recently GitHub
+repositories were pushed. It runs entirely in your browser: Markdown files never
+leave your device, and the only network calls go to `api.github.com`.
 
-No server, no browser app, no runtime dependencies - one executable.
+Workflow: **Import → Preview → Scan → Results**
 
-## Install (Linux)
-
-Build from source (build-time deps only: Bun, clang, git - EndeavourOS/Arch
-shown):
-
-```bash
-sudo pacman -S --needed bun clang git
-git clone https://github.com/awesome-android-root/repo-freshness-checker
-cd repo-freshness-checker
-bun install
-bun test            # verify
-bun run build       # native release binary -> dist/rfc
-```
-
-**Global install (all users)** - puts `rfc` on the system path:
-
-```bash
-sudo install -Dm755 dist/rfc /usr/local/bin/rfc
-rfc --version
-```
-
-**Per-user install** (no sudo):
-
-```bash
-install -Dm755 dist/rfc "$HOME/.local/bin/rfc"
-fish_add_path ~/.local/bin    # fish; bash/zsh: export PATH="$HOME/.local/bin:$PATH"
-```
-
-CI (`.github/workflows/release-native.yml`) runs the tests and uploads the
-same binary plus `SHA256SUMS` on every push - download the artifact, verify
-with `sha256sum -c SHA256SUMS`, and install it with either command above.
-
-The binary is x86_64 Linux/glibc and fully standalone - no Bun, Node or
-Python needed at run time.
-
-## Use
-
-```bash
-rfc /home/apps-and-modules/ --md
-rfc /home/apps-and-modules/ --html
-rfc /home/apps-and-modules/ --both
-```
-
-| Command             | Output                  |
-| ------------------- | ----------------------- |
-| `rfc /path/ --md`   | `freshness_report.md`   |
-| `rfc /path/ --html` | `freshness_report.html` |
-| `rfc /path/ --both` | both reports            |
-
-Markdown is the default when no format flag is given. Inputs may mix any number
-of files and directories; directories are scanned recursively for `.md` files
-(hidden files and folders are skipped) and duplicate repositories are checked
-once.
-
-A repository is recognized only where a real `https://github.com/owner/repo`
-URL appears (as a Markdown link target or written out in full); bare
-`owner/repo` text without a URL is **not** resolved. Nothing is cached between
-runs - for a weekly check every repository is re-checked live each time, which
-is exactly what a freshness report should show.
-
-```
-rfc <file-or-dir>... [--md | --html | --both] [options]
-
--o, --output <path>    Report base path (default: freshness_report)
--w, --workers <count>  Concurrent API workers (default: 15, max 50)
--t, --token <token>    GitHub token (saved token, then $GITHUB_TOKEN)
-    --save-token       Validate and save the supplied token
-```
-
-Exit codes: `0` ok, `1` every check failed, `2` usage/token error,
-`130` interrupted with Ctrl-C (a partial report is still written).
-
-## Token
-
-Public repositories need **no scopes**. Unauthenticated requests are capped at
-60/hour, so a token is worth having for anything beyond a handful of repos.
-
-```bash
-export GITHUB_TOKEN=<token>            # environment
-rfc list.md --md -t <token>            # per-invocation
-rfc list.md --md -t <token> --save-token   # validate and store
-```
-
-Tokens are stored at `~/.repo-freshness-checker/token` with `0600` permissions
-via atomic rename, only after GitHub has confirmed them, and never logged.
-
-## Freshness classification
-
-| Status   | Last push age                |
-| -------- | ---------------------------- |
-| Active   | < 1 yr                       |
-| Aging    | 1-3 yrs                      |
-| Old      | 3-5 yrs                      |
-| Stale    | 5+ yrs                       |
-| Archived | archived on GitHub           |
-| Unknown  | reachable but no `pushed_at` |
-
-Health score = share of live repos (reachable, not archived/unknown) pushed
-within the last year: Excellent >= 90%, Fair >= 70%, Poor >= 40%, Critical below.
-
-## HTML report
-
-Standalone, dependency-free, works from `file://`: sortable columns, live
-search, status filter, copy-links button. All data is rendered via
-`textContent` (never `innerHTML`) so hostile repository names cannot inject
-markup; an incomplete run shows a cancellation banner with unprocessed counts.
+- **Import** Markdown files by picking, dragging and dropping, or choosing a
+  folder. Hidden files and directories are skipped; files are read in a
+  deterministic order.
+- **Preview** unique repositories, GitHub links, source files and import
+  warnings before any request is made.
+- **Scan** with an optional GitHub token. Repositories are checked in batches
+  (default 8 per request, 1–50 adjustable); see [How scanning works](#how-scanning-works).
+- **Monitor** progress, retries and rate limits. **Cancel** keeps every
+  completed result and labels the run as incomplete.
+- **Results**: summary, sortable/searchable/filterable table, detail panel, and
+  an unreachable section with each real error.
+- **Download** the Markdown and/or standalone HTML report.
 
 ## Development
 
 ```bash
-bun run typecheck     # strict TypeScript
-bun test              # 14 tests, all mocked - no network
-bun run format:check
-bun run coverage:native # scriptc static-coverage report
-bun run bench           # in-process benchmarks
+bun install
+bun run web:dev        # Vite dev server on http://localhost:5173
+bun test               # unit tests
+bun run typecheck      # tsc: app + tests (strict), and the web app (DOM + JSX)
+bun run format:check   # bun's built-in formatter
+bun run web:build      # static production build -> dist/web
+bun run web:preview    # serve dist/web locally
 ```
 
-The release build compiles with scriptc's `--strict` mode and uses no Node
-islands. The `fetch()` response object is the sole runtime-typed boundary and
-carries a `// scriptc-allow SC6107` comment with its reason; everything else
-is statically compiled.
+## How scanning works
 
-Layout: `src/core` (extraction, github, processing, classification),
-`src/cli` (args + entry point), `src/reports` (markdown, html, atomic writer),
-`src/storage` (atomic writes, tokens). One entry point, one processing engine,
-zero runtime dependencies.
+- **With a token** the app sends GraphQL queries. Each query asks for up to
+  `batch` repositories as aliases (`r0: repository(...)`), and up to 5 queries
+  run at once. Measured on 40 repositories: 0.9 s, versus about 2.4 s for one
+  REST request per repository at a similar concurrency. A repository that does
+  not exist comes back as a per-repository `NOT_FOUND` error, not a failed
+  batch.
+- **Without a token** GraphQL is unavailable (GitHub requires authentication for
+  it), so the app sends one REST request per repository and uses a batch size
+  of 1. Anonymous access is limited to roughly 60 requests per hour per IP.
+- Nothing is cached between scans. Retries use `Retry-After`, and
+  `X-RateLimit-*` headers coordinate waiting across in-flight requests.
 
-## Native build
+## GitHub token
 
-`bun run build` uses scriptc's `--strict` mode to produce one standalone
-executable at `dist/rfc`. It requires a C toolchain (`clang`; a
-`SCRIPTC_LINKER` override is supported). The strict build reports one
-documented `SC6107` warning for the `fetch()` response boundary.
+Public repositories need no token and no scopes. A token raises the limit to
+5,000 requests/hour (GraphQL requires one). The app shows the limit, remaining
+count and reset time that GitHub returns; it does not hardcode quotas.
 
-Release CI (`.github/workflows/release-native.yml`) runs tests before building
-and publishes `rfc-linux-x86_64` with `SHA256SUMS`.
+- Held in component state only: never in `localStorage`, IndexedDB, cookies or
+  URLs, and never sent anywhere except `api.github.com`. **Clear** removes it.
+- A token is visible to other JavaScript running in the same origin. Use a
+  fine-grained, read-only token and a dedicated browser profile if that matters.
+
+## Static deployment
+
+`dist/web` is plain static files; host it anywhere. The base path is
+configurable:
+
+```bash
+bun run web:build                                        # base "/"
+RFC_WEB_BASE=/repo-freshness-checker/ bun run web:build  # GitHub Pages subpath
+```
+
+`.github/workflows/pages.yml` builds with the repository subpath and deploys to
+GitHub Pages when run manually. Pages must first be enabled under
+_Settings → Pages → Source: GitHub Actions_. The repository publishes no hosted
+URL; you deploy your own copy.
+
+## Project layout
+
+- `src/core` - extraction, GitHub client (GraphQL + REST), processing,
+  classification, formatting, time. Pure TypeScript, no runtime dependencies.
+- `src/reports` - Markdown and HTML renderers (pure functions).
+- `src/constants.ts` - shared configuration.
+- `web/` - Preact UI, `useScan` lifecycle hook, file import.
+- `tests/` - `bun test` suites for the engine and renderers.

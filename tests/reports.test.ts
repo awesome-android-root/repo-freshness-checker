@@ -1,16 +1,9 @@
 import assert from "node:assert/strict";
-import { readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
-import { test } from "node:test";
+import { test } from "bun:test";
 import { bucketForDays, statusLabel } from "../src/core/classification.ts";
-import { generateHtmlReport } from "../src/reports/html.ts";
-import {
-  generateMarkdownReport,
-  renderMarkdownReport,
-} from "../src/reports/markdown.ts";
-import { resolveOutputPaths } from "../src/reports/writer.ts";
+import { renderHtmlReport } from "../src/reports/html.ts";
+import { renderMarkdownReport } from "../src/reports/markdown.ts";
 import type { RepoRecord } from "../src/core/types.ts";
-import { tempDir } from "./helpers.ts";
 
 const now = new Date("2024-06-01T12:00:00Z");
 const record = (
@@ -27,11 +20,14 @@ const record = (
 });
 
 test("Markdown report: buckets, grouping, incomplete accounting", () => {
-  // Freshness boundaries and labels.
-  assert.equal(bucketForDays(365), "active");
-  assert.equal(bucketForDays(366), "aging");
-  assert.equal(bucketForDays(1096), "old");
-  assert.equal(bucketForDays(1826), "stale");
+  // One day is the difference between two published buckets per boundary.
+  for (const [days, bucket] of [
+    [365, "active"],
+    [366, "aging"],
+    [1096, "old"],
+    [1826, "stale"],
+  ] as const)
+    assert.equal(bucketForDays(days), bucket, `${days}d`);
   assert.equal(statusLabel(null, false), "Unknown");
 
   const markdown = renderMarkdownReport(
@@ -48,6 +44,7 @@ test("Markdown report: buckets, grouping, incomplete accounting", () => {
     [{ name: "o/dead", url: "https://github.com/o/dead", error: "Timeout" }],
     { now, cancelled: true, total: 10 },
   );
+  // Order is oldest-first: the staleness ranking is the product, not a view detail.
   const names = [...markdown.matchAll(/^\|\s*\d+\s+\|\s*\[([^\]]+)\]\(/gm)].map(
     (m) => m[1] ?? "",
   );
@@ -60,18 +57,10 @@ test("Markdown report: buckets, grouping, incomplete accounting", () => {
   for (const token of ["Incomplete report", "9 of 10", "1 unprocessed"])
     assert.ok(markdown.includes(token), token);
   assert.ok(!/[—–·×📊🟢🟡🟠🔴📦❓⚠️⭐]/u.test(markdown));
-
-  assert.deepEqual(resolveOutputPaths("report.html", "both"), [
-    "report.md",
-    "report.html",
-  ]);
-  assert.deepEqual(resolveOutputPaths("", "md"), ["freshness_report.md"]);
 });
 
-test("HTML report is self-contained, XSS-safe, and written atomically", async (t) => {
-  const directory = await tempDir(t);
-  const path = join(directory, "report.html");
-  await generateHtmlReport(
+test("HTML report is self-contained and XSS-safe", () => {
+  const html = renderHtmlReport(
     [record("<img src=x onerror=alert(1)>", 10)],
     [
       {
@@ -80,10 +69,8 @@ test("HTML report is self-contained, XSS-safe, and written atomically", async (t
         error: "<script>alert(1)</script>",
       },
     ],
-    path,
     { now },
   );
-  const html = await readFile(path, "utf8");
   assert.ok(html.includes("window.__ROWS__") && html.includes("textContent"));
   assert.ok(html.includes("aria-sort") && html.includes("Unreachable"));
   assert.ok(!html.includes("<img"));
@@ -95,20 +82,4 @@ test("HTML report is self-contained, XSS-safe, and written atomically", async (t
   assert.equal(scripts.length, 2);
   for (const script of scripts)
     assert.doesNotThrow(() => new Function(script[1] ?? ""));
-  // Atomic writes leave no temporary files.
-  assert.deepEqual(
-    (await readdir(directory)).filter((name) => name.includes(".tmp")),
-    [],
-  );
-  // Markdown generation is atomic too.
-  await generateMarkdownReport(
-    [record("o/a", 1)],
-    [],
-    join(directory, "a.md"),
-    { now },
-  );
-  assert.deepEqual(
-    (await readdir(directory)).filter((name) => name.includes(".tmp")),
-    [],
-  );
 });

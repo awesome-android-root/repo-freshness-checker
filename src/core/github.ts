@@ -1,37 +1,44 @@
 import {
   API_BASE,
+  API_VERSION,
+  GRAPHQL_BASE,
   REQUEST_TIMEOUT_MS,
   SECONDARY_MIN_WAIT_SECONDS,
   TOKEN_TIMEOUT_MS,
-  VERSION,
 } from "../constants.ts";
 import { errorMessage } from "./errors.ts";
 import { sleep as defaultSleep, type Sleep } from "./time.ts";
 import type {
+  BatchResult,
+  GitHubClient,
   RateLimitKind,
   RepoFailure,
   RepoInfo,
-  RepoSuccess,
+  RepoQuery,
   ResponseMeta,
   RetryPolicy,
   TokenInfo,
 } from "./types.ts";
 
-export interface GitHubClient {
-  readonly checkToken: (
-    token: string,
-    signal?: AbortSignal | null,
-  ) => Promise<TokenInfo>;
-  readonly fetchRepo: (
-    owner: string,
-    repo: string,
-    signal?: AbortSignal | null,
-  ) => Promise<RepoInfo>;
+interface FetchInit {
+  method: string;
+  headers: Array<[string, string]>;
+  body: string | null;
+  signal: AbortSignal;
 }
 
-interface FetchInit {
-  headers: Array<[string, string]>;
-  signal: AbortSignal;
+function requestHeaders(
+  token: string,
+  graphql: boolean,
+): Array<[string, string]> {
+  const headers: Array<[string, string]> = [
+    ["Accept", graphql ? "application/json" : "application/vnd.github+json"],
+  ];
+  // GraphQL ignores the REST version header and carries its own schema.
+  if (!graphql) headers.push(["X-GitHub-Api-Version", API_VERSION]);
+  if (graphql) headers.push(["Content-Type", "application/json"]);
+  if (token) headers.push(["Authorization", `Bearer ${token}`]);
+  return headers;
 }
 
 /** Response of one HTTP request; headers resolved once at the boundary. */
@@ -68,10 +75,15 @@ interface LoginBody {
   login: string;
 }
 
-interface RepoPayload {
-  pushed_at: string | null;
-  archived: boolean;
-  stargazers_count: number;
+interface GraphQLIssue {
+  message: string;
+  type: string | null;
+  path: string[] | null;
+}
+
+interface GraphQLPayload {
+  data: Record<string, unknown> | null;
+  errors: GraphQLIssue[] | null;
 }
 
 const emptyMeta: ResponseMeta = {
@@ -95,21 +107,22 @@ function repoFailure(
   return { ok: false, error, meta, retry };
 }
 
-async function request( // scriptc-allow SC6107 (fetch() response objects are runtime class instances)
+async function request(
   url: string,
   token: string,
   timeoutMs: number,
   externalSignal?: AbortSignal | null,
+  body: string | null = null,
 ): Promise<HttpResponse> {
   const signal = externalSignal
     ? AbortSignal.any([externalSignal, AbortSignal.timeout(timeoutMs)])
     : AbortSignal.timeout(timeoutMs);
-  const headers: Array<[string, string]> = [
-    ["Accept", "application/vnd.github.v3+json"],
-    ["User-Agent", `RepoFreshnessChecker/${VERSION}`],
-  ];
-  if (token) headers.push(["Authorization", `Bearer ${token}`]);
-  const init: FetchInit = { headers, signal };
+  const init: FetchInit = {
+    method: body === null ? "GET" : "POST",
+    headers: requestHeaders(token, body !== null),
+    body,
+    signal,
+  };
   const response = await fetch(url, init);
   return {
     status: response.status,
@@ -151,6 +164,17 @@ export function parseTimestamp(value: unknown): Date | null {
     : null;
 }
 
+const STATUS_CODES: Readonly<Record<number, ApiStatus>> = {
+  200: "ok",
+  401: "unauthorized",
+  403: "forbidden",
+  404: "not_found",
+  429: "rate_limit",
+  451: "unavailable",
+};
+
+const SECONDARY_HINT = /secondary rate limit|abuse detection/;
+
 /**
  * Classify an HTTP response using the status code plus the actual response
  * signals (rate-limit headers, Retry-After, and the GitHub message body).
@@ -163,23 +187,18 @@ export function parseTimestamp(value: unknown): Date | null {
 export function classifyStatus(
   status: number,
   meta: ResponseMeta,
-  message?: string,
+  message = "",
 ): ApiStatus {
-  if (status === 200) return "ok";
-  if (status === 401) return "unauthorized";
-  if (status === 404) return "not_found";
-  if (status === 451) return "unavailable";
-  if (status === 429) return "rate_limit";
-  if (status === 403) {
-    if (meta.rateLimitRemaining === "0") return "rate_limit_primary";
-    const text = (message ?? "").toLowerCase();
-    const secondaryMessage =
-      text.includes("secondary rate limit") || text.includes("abuse detection");
-    if (meta.retryAfter !== null || secondaryMessage)
-      return "rate_limit_secondary";
-    return "forbidden";
-  }
-  return status >= 500 && status < 600 ? "server_error" : "other_error";
+  if (status === 403)
+    return meta.rateLimitRemaining === "0"
+      ? "rate_limit_primary"
+      : meta.retryAfter !== null || SECONDARY_HINT.test(message.toLowerCase())
+        ? "rate_limit_secondary"
+        : "forbidden";
+  return (
+    STATUS_CODES[status] ??
+    (status >= 500 && status < 600 ? "server_error" : "other_error")
+  );
 }
 
 /**
@@ -193,31 +212,53 @@ export function rateLimitWait(
   attempt: number,
   nowSeconds = Date.now() / 1000,
 ): number {
-  const retryHeader = meta.retryAfter;
-  if (retryHeader !== null) {
-    const retry = Number(retryHeader);
-    if (Number.isFinite(retry)) return Math.max(1, retry);
-    const dateSeconds = Date.parse(retryHeader) / 1000;
-    if (Number.isFinite(dateSeconds))
-      return Math.max(1, dateSeconds - nowSeconds);
-  }
+  const header = meta.retryAfter;
   const reset = integer(meta.rateLimitReset);
-  if (reset !== null) return Math.max(2, reset - Math.trunc(nowSeconds) + 2);
-  return (
-    SECONDARY_MIN_WAIT_SECONDS *
-    (kind === "rate_limit_secondary" ? 2 ** Math.min(attempt, 4) : 1)
-  );
+  // First finite candidate wins; the floor differs per source (the reset
+  // timestamp gets a 2s grace, header values only 1s).
+  const candidates: ReadonlyArray<readonly [number, number]> = [
+    [header === null ? NaN : Number(header), 1],
+    [header === null ? NaN : Date.parse(header) / 1000 - nowSeconds, 1],
+    [reset === null ? NaN : reset - Math.trunc(nowSeconds) + 2, 2],
+  ];
+  const found = candidates.find(([seconds]) => Number.isFinite(seconds));
+  return found
+    ? Math.max(found[1], found[0])
+    : SECONDARY_MIN_WAIT_SECONDS *
+        (kind === "rate_limit_secondary" ? 2 ** Math.min(attempt, 4) : 1);
 }
+
+interface Quota {
+  readonly limit: number | null;
+  readonly remaining: number | null;
+  readonly resetTs: number | null;
+}
+
+const NO_QUOTA: Quota = { limit: null, remaining: null, resetTs: null };
 
 function failure(
   message: string,
   level: TokenFailure["level"] = "error",
-  limit: number | null = null,
-  remaining: number | null = null,
-  resetTs: number | null = null,
+  quota: Quota = NO_QUOTA,
 ): TokenFailure {
-  return { ok: false, level, login: null, limit, remaining, resetTs, message };
+  return { ok: false, level, login: null, ...quota, message };
 }
+
+const TOKEN_MESSAGES: Readonly<
+  Record<number, { readonly message: string; readonly level: "warn" | "error" }>
+> = {
+  401: {
+    message: "Token rejected by GitHub - invalid, expired or revoked",
+    level: "error",
+  },
+  403: {
+    message:
+      "Forbidden. For an org/SSO token, authorise it at https://github.com/settings/tokens",
+    level: "error",
+  },
+};
+
+const EXHAUSTED_TOKEN = "Token may be valid, but its rate limit is exhausted";
 
 function parseMessage(text: string): string {
   try {
@@ -228,6 +269,159 @@ function parseMessage(text: string): string {
   }
 }
 
+/** Failure text and retry policy per classified status, resolved by tables. */
+type FailureStatus = Exclude<ApiStatus, "ok">;
+
+const OUTCOMES: Readonly<
+  Record<
+    FailureStatus,
+    { readonly error: string; readonly retry?: RetryPolicy }
+  >
+> = {
+  unauthorized: { error: "Unauthorized (401) - token rejected" },
+  forbidden: { error: "Forbidden (403)" },
+  not_found: { error: "Not found (deleted / private)" },
+  unavailable: { error: "Unavailable (DMCA / legal)" },
+  rate_limit: {
+    error: "Rate-limited",
+    retry: { kind: "rate-limit", limit: "rate_limit" },
+  },
+  rate_limit_primary: {
+    error: "Rate-limited",
+    retry: { kind: "rate-limit", limit: "rate_limit_primary" },
+  },
+  rate_limit_secondary: {
+    error: "Rate-limited",
+    retry: { kind: "rate-limit", limit: "rate_limit_secondary" },
+  },
+  server_error: { error: "Server error", retry: { kind: "transient" } },
+  other_error: { error: "Unexpected response" },
+};
+
+const outcomeFor = (kind: FailureStatus, status: number): string =>
+  kind === "other_error" ? `HTTP ${status}` : OUTCOMES[kind].error;
+
+const retryFor = (kind: FailureStatus): RetryPolicy | undefined =>
+  OUTCOMES[kind].retry;
+
+interface RepoPayload {
+  pushed_at: string | null;
+  archived: boolean;
+  stargazers_count: number;
+}
+
+/** Validate the three fields the tool actually reads, then map them. */
+function readRepo(text: string, meta: ResponseMeta): RepoInfo {
+  let data: RepoPayload;
+  try {
+    data = JSON.parse(text) as RepoPayload;
+  } catch {
+    return repoFailure("Malformed API response", meta);
+  }
+  const shaped =
+    (data.pushed_at === null || typeof data.pushed_at === "string") &&
+    typeof data.archived === "boolean" &&
+    typeof data.stargazers_count === "number" &&
+    Number.isFinite(data.stargazers_count);
+  if (!shaped) return repoFailure("Malformed API response", meta);
+  return {
+    ok: true,
+    pushedAt: parseTimestamp(data.pushed_at),
+    archived: data.archived,
+    stars: Math.trunc(data.stargazers_count),
+    meta,
+  };
+}
+
+/** One alias as GraphQL returns it, already validated. */
+interface RepoNode {
+  pushedAt: string | null;
+  stargazerCount: number;
+  isArchived: boolean;
+}
+
+/** GraphQL aliases are `r0`, `r1`, ... in request order. */
+const ALIAS = /^r(\d+)$/;
+
+function readNode(value: unknown): RepoNode | null {
+  if (typeof value !== "object" || value === null) return null;
+  const node = value as RepoNode;
+  const pushedAt = node.pushedAt;
+  const stars = node.stargazerCount;
+  const shaped =
+    (pushedAt === null || typeof pushedAt === "string") &&
+    typeof stars === "number" &&
+    Number.isFinite(stars) &&
+    typeof node.isArchived === "boolean";
+  return shaped ? node : null;
+}
+
+/**
+ * Turn one GraphQL response into per-repository outcomes in request order.
+ *
+ * `data` is only trusted for the alias keys; every value is revalidated. An
+ * alias that is `null`, missing, or shaped unexpectedly becomes an error entry
+ * rather than shifting the alignment of the batch.
+ */
+function readBatch(
+  text: string,
+  expected: number,
+  meta: ResponseMeta,
+): RepoInfo[] {
+  const malformed = repoFailure("Malformed API response", meta);
+  const infos: RepoInfo[] = Array.from({ length: expected }, () => malformed);
+
+  let payload: GraphQLPayload;
+  try {
+    payload = JSON.parse(text) as GraphQLPayload;
+  } catch {
+    return infos;
+  }
+  const data = payload.data;
+  if (typeof data !== "object" || data === null) return infos;
+
+  // Per-alias NOT_FOUND errors name the alias in `path`, so each gets the real
+  // reason ("not found") instead of a generic failure.
+  const messages: string[] = [];
+  for (const error of payload.errors ?? []) {
+    const alias = Array.isArray(error.path) ? error.path[0] : undefined;
+    if (typeof alias !== "string") continue;
+    const index = Number(ALIAS.exec(alias)?.[1]);
+    if (!Number.isInteger(index) || index < 0 || index >= expected) continue;
+    messages[index] =
+      error.type === "NOT_FOUND"
+        ? "Not found (deleted / private)"
+        : (error.message ?? "GraphQL error");
+  }
+
+  for (const [key, value] of Object.entries(data)) {
+    const index = Number(ALIAS.exec(key)?.[1]);
+    if (!Number.isInteger(index) || index < 0 || index >= expected) continue;
+    const node = readNode(value);
+    if (node === null) {
+      infos[index] = repoFailure(
+        messages[index] ?? "Malformed API response",
+        meta,
+      );
+      continue;
+    }
+    infos[index] = {
+      ok: true,
+      pushedAt: parseTimestamp(node.pushedAt),
+      archived: node.isArchived,
+      stars: Math.trunc(node.stargazerCount),
+      meta,
+    };
+  }
+  // An alias with an error but no node value still reports its real reason.
+  for (let index = 0; index < expected; index += 1) {
+    const message = messages[index];
+    if (message !== undefined && infos[index] === malformed)
+      infos[index] = repoFailure(message, meta);
+  }
+  return infos;
+}
+
 export function makeGitHubClient(authToken: string): GitHubClient {
   async function checkToken(
     token: string,
@@ -235,13 +429,11 @@ export function makeGitHubClient(authToken: string): GitHubClient {
   ): Promise<TokenInfo> {
     token = token.trim();
     if (!token)
-      return failure(
-        "No token - unauthenticated (60 requests/hour)",
-        "warn",
-        60,
-        null,
-        null,
-      );
+      return failure("No token - unauthenticated (60 requests/hour)", "warn", {
+        limit: 60,
+        remaining: null,
+        resetTs: null,
+      });
     let response: HttpResponse;
     try {
       response = await request(
@@ -257,9 +449,11 @@ export function makeGitHubClient(authToken: string): GitHubClient {
           : `Cannot reach GitHub (${errorMessage(error)})`,
       );
     }
-    const limit = integer(response.meta.rateLimitLimit);
-    const remaining = integer(response.meta.rateLimitRemaining);
-    const resetTs = integer(response.meta.rateLimitReset);
+    const quota: Quota = {
+      limit: integer(response.meta.rateLimitLimit),
+      remaining: integer(response.meta.rateLimitRemaining),
+      resetTs: integer(response.meta.rateLimitReset),
+    };
     if (response.status === 200) {
       let login = "?";
       try {
@@ -272,55 +466,91 @@ export function makeGitHubClient(authToken: string): GitHubClient {
         ok: true,
         level: "ok",
         login,
-        limit,
-        remaining,
-        resetTs,
+        ...quota,
         message: `Valid - authenticated as ${login}`,
       };
     }
-    if (response.status === 401)
-      return failure(
-        "Token rejected by GitHub - invalid, expired or revoked",
-        "error",
-        limit,
-        remaining,
-        resetTs,
-      );
-    if (response.status === 403)
-      return remaining === 0
-        ? failure(
-            "Token may be valid, but its rate limit is exhausted",
-            "warn",
-            limit,
-            remaining,
-            resetTs,
-          )
-        : failure(
-            "Forbidden. For an org/SSO token, authorise it at https://github.com/settings/tokens",
-            "error",
-            limit,
-            remaining,
-            resetTs,
-          );
-    return failure(
-      `GitHub returned HTTP ${response.status}`,
-      "error",
-      limit,
-      remaining,
-      resetTs,
-    );
+    if (response.status === 403 && quota.remaining === 0)
+      return failure(EXHAUSTED_TOKEN, "warn", quota);
+    const known = TOKEN_MESSAGES[response.status];
+    return known
+      ? failure(known.message, known.level, quota)
+      : failure(`GitHub returned HTTP ${response.status}`, "error", quota);
   }
 
-  /** Fetch repository metadata fresh from the API (nothing is cached). */
-  async function fetchRepo(
-    owner: string,
-    repo: string,
+  /**
+   * Check many repositories in one GraphQL round trip (nothing is cached).
+   *
+   * Each repository becomes an alias, so the response stays in request order.
+   * A repository that does not exist arrives as a NOT_FOUND error entry inside
+   * an otherwise successful response; that is a per-repository error, not a
+   * failed batch. Only a failed request (network, HTTP status, bad body) makes
+   * the whole batch fail, and then every entry shares the same reason.
+   */
+  async function fetchBatch(
+    repos: readonly RepoQuery[],
+    signal?: AbortSignal | null,
+  ): Promise<BatchResult> {
+    // GraphQL has no anonymous tier, so without a token each repository is a
+    // REST request. The caller sends one repository per batch in that case,
+    // which keeps retry and rate-limit handling per repository.
+    if (authToken === "") {
+      const infos = await Promise.all(
+        repos.map((pair) => fetchRepoRest(pair, signal)),
+      );
+      return { infos, meta: infos[0]?.meta ?? emptyMeta };
+    }
+    const fields = repos.map(
+      (pair, index) =>
+        `r${index}: repository(owner: ${JSON.stringify(pair.owner)}, name: ${JSON.stringify(pair.repo)}) { pushedAt stargazerCount isArchived }`,
+    );
+    const body = JSON.stringify({
+      query: `query { ${fields.join(" ")} }`,
+    });
+
+    let response: HttpResponse;
+    try {
+      response = await request(
+        GRAPHQL_BASE,
+        authToken,
+        REQUEST_TIMEOUT_MS,
+        signal,
+        body,
+      );
+    } catch (error) {
+      const cancelled =
+        signal !== null && signal !== undefined && signal.aborted;
+      const failureInfo = repoFailure(
+        cancelled
+          ? "Cancelled"
+          : isTimeout(error)
+            ? "Timeout"
+            : "Connection error",
+        emptyMeta,
+        cancelled ? undefined : { kind: "transient" },
+      );
+      return { infos: repos.map(() => failureInfo), meta: emptyMeta };
+    }
+
+    const { status, meta, text } = response;
+    const kind = classifyStatus(status, meta, parseMessage(text));
+    if (kind !== "ok") {
+      const retry: RetryPolicy | undefined = retryFor(kind);
+      const failureInfo = repoFailure(outcomeFor(kind, status), meta, retry);
+      return { infos: repos.map(() => failureInfo), meta };
+    }
+    return { infos: readBatch(text, repos.length, meta), meta };
+  }
+
+  /** Anonymous path: one REST request for one repository, nothing cached. */
+  async function fetchRepoRest(
+    pair: RepoQuery,
     signal?: AbortSignal | null,
   ): Promise<RepoInfo> {
     let response: HttpResponse;
     try {
       response = await request(
-        `${API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
+        `${API_BASE}/repos/${encodeURIComponent(pair.owner)}/${encodeURIComponent(pair.repo)}`,
         authToken,
         REQUEST_TIMEOUT_MS,
         signal,
@@ -340,52 +570,11 @@ export function makeGitHubClient(authToken: string): GitHubClient {
     }
     const { status, meta, text } = response;
     const kind = classifyStatus(status, meta, parseMessage(text));
-    switch (kind) {
-      case "ok": {
-        let data: RepoPayload;
-        try {
-          data = JSON.parse(text) as RepoPayload;
-        } catch {
-          return repoFailure("Malformed API response", meta);
-        }
-        if (
-          (data.pushed_at !== null && typeof data.pushed_at !== "string") ||
-          typeof data.archived !== "boolean" ||
-          typeof data.stargazers_count !== "number" ||
-          !Number.isFinite(data.stargazers_count)
-        )
-          return repoFailure("Malformed API response", meta);
-        const success: RepoSuccess = {
-          ok: true,
-          pushedAt: parseTimestamp(data.pushed_at),
-          archived: data.archived,
-          stars: Math.trunc(data.stargazers_count),
-          meta,
-        };
-        return success;
-      }
-      case "not_found":
-        return repoFailure("Not found (deleted / private)", meta);
-      case "unavailable":
-        return repoFailure("Unavailable (DMCA / legal)", meta);
-      case "unauthorized":
-        return repoFailure("Unauthorized (401) - token rejected", meta);
-      case "forbidden":
-        return repoFailure("Forbidden (403)", meta);
-      case "rate_limit":
-      case "rate_limit_primary":
-      case "rate_limit_secondary":
-        return repoFailure("Rate-limited", meta, {
-          kind: "rate-limit",
-          limit: kind,
-        });
-      case "server_error":
-        return repoFailure("Server error", meta, { kind: "transient" });
-      default:
-        return repoFailure(`HTTP ${status}`, meta);
-    }
+    if (kind === "ok") return readRepo(text, meta);
+    return repoFailure(outcomeFor(kind, status), meta, retryFor(kind));
   }
-  return { checkToken, fetchRepo };
+
+  return { checkToken, fetchBatch };
 }
 
 /**
@@ -409,25 +598,24 @@ export class RateLimitCoordinator {
     this.sleeper = sleeper;
     this.now = now;
   }
-  setInitial(remaining: number | null, resetTs: number | null): void {
-    this.remaining = remaining;
-    this.resetTs = resetTs;
+  setInitial(quota: {
+    remaining: number | null;
+    resetTs: number | null;
+  }): void {
+    this.remaining = quota.remaining;
+    this.resetTs = quota.resetTs;
   }
   noteResponse(meta: ResponseMeta): void {
-    const remaining = integer(meta.rateLimitRemaining);
-    const reset = integer(meta.rateLimitReset);
-    if (remaining !== null) this.remaining = remaining;
-    if (reset !== null) this.resetTs = reset;
+    this.remaining = integer(meta.rateLimitRemaining) ?? this.remaining;
+    this.resetTs = integer(meta.rateLimitReset) ?? this.resetTs;
   }
   async waitUntilReset(log: ((message: string) => void) | null): Promise<void> {
-    const aborted = this.signal !== null && this.signal.aborted;
-    if (this.remaining === null || this.remaining > 0 || aborted) return;
+    if (this.remaining === null || this.remaining > 0 || this.signal?.aborted)
+      return;
     const nowSeconds = this.now() / 1000;
-    const resetAt = this.resetTs !== null ? this.resetTs : nowSeconds;
-    const wait = Math.max(0, resetAt - nowSeconds) + 2;
-    if (log !== null)
-      log(`Rate limit exhausted - waiting ${Math.round(wait)}s for reset`);
+    const wait = Math.max(0, (this.resetTs ?? nowSeconds) - nowSeconds) + 2;
+    log?.(`Rate limit exhausted - waiting ${Math.round(wait)}s for reset`);
     await this.sleeper(wait, this.signal);
-    if (!(this.signal !== null && this.signal.aborted)) this.remaining = null;
+    if (!this.signal?.aborted) this.remaining = null;
   }
 }

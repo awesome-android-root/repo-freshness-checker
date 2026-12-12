@@ -15,7 +15,6 @@ import {
   utcDate,
   utcMinute,
 } from "../core/format.ts";
-import { writeTextAtomic } from "../storage/storage.ts";
 import type { ErrorRecord, RepoRecord } from "../core/types.ts";
 import type { ReportOptions } from "./markdown.ts";
 
@@ -53,19 +52,6 @@ document.querySelectorAll('th[data-key]').forEach(th=>{th.classList.add('sortabl
 
 function tile(label: string, value: string, unit = ""): string {
   return `<div><dt>${label}</dt><dd>${value}${unit ? ` <span class="unit">${unit}</span>` : ""}</dd></div>`;
-}
-
-export async function generateHtmlReport(
-  results: readonly RepoRecord[],
-  errors: readonly ErrorRecord[],
-  path: string,
-  options: ReportOptions = {},
-): Promise<void> {
-  await writeTextAtomic(
-    path,
-    renderHtmlReport(results, errors, options),
-    0o644,
-  );
 }
 
 export function renderHtmlReport(

@@ -1,20 +1,11 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import type { TestContext } from "node:test";
-import type { GitHubClient } from "../src/core/github.ts";
 import type { ProcessOptions } from "../src/core/processing.ts";
+import type { RepoInfo, RepoQuery } from "../src/core/types.ts";
 import type {
+  GitHubClient,
   RepoSuccess,
   ResponseMeta,
   TokenInfo,
 } from "../src/core/types.ts";
-
-export async function tempDir(t: TestContext): Promise<string> {
-  const directory = await mkdtemp(join(tmpdir(), "repo-freshness-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  return directory;
-}
 
 export const meta = (overrides: Partial<ResponseMeta> = {}): ResponseMeta => ({
   retryAfter: null,
@@ -45,14 +36,26 @@ export function okRepo(overrides: Partial<RepoSuccess> = {}): RepoSuccess {
   };
 }
 
+/** A client whose batch answers are supplied per requested repository. */
 export function fakeClient(
   overrides: Partial<GitHubClient> = {},
 ): GitHubClient {
   return {
     checkToken: async () => noToken(),
-    fetchRepo: async () => okRepo(),
+    fetchBatch: async (repos: readonly RepoQuery[]) => ({
+      infos: repos.map(() => okRepo()),
+      meta: meta(),
+    }),
     ...overrides,
   };
+}
+
+/** Build a batch response from a per-repository answer function. */
+export function batchOf(
+  repos: readonly RepoQuery[],
+  answer: (pair: RepoQuery, index: number) => RepoInfo,
+): RepoInfo[] {
+  return repos.map(answer);
 }
 
 export function processOptions(
@@ -60,7 +63,7 @@ export function processOptions(
 ): ProcessOptions {
   return {
     client: fakeClient(),
-    maxWorkers: 4,
+    batchSize: 4,
     maxRetries: 3,
     sleep: async () => {},
     now: () => 10_000,
