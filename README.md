@@ -79,13 +79,22 @@ configurable:
 
 ```bash
 bun run web:build                                        # base "/"
-RFC_WEB_BASE=/repo-freshness-checker/ bun run web:build  # GitHub Pages subpath
+RFC_WEB_BASE=/repo-freshness-checker/ bun run web:build  # subpath hosting
 ```
 
-`.github/workflows/pages.yml` builds with the repository subpath and deploys to
-GitHub Pages when run manually. Pages must first be enabled under
-_Settings → Pages → Source: GitHub Actions_. The repository publishes no hosted
-URL; you deploy your own copy.
+`.github/workflows/deploy.yml` runs on every push and pull request: it installs
+with `bun install --frozen-lockfile`, typechecks, runs the tests, and builds.
+Pushes to `main` also deploy `dist/web` to Cloudflare Pages with Wrangler, on
+Node 26. Caching covers the Bun install cache and `node_modules` (keyed on
+`bun.lock`) and the Wrangler npm cache. To enable deployment, set:
+
+- secret `CLOUDFLARE_API_TOKEN`: an API token with the _Cloudflare Pages: Edit_
+  permission,
+- secret `CLOUDFLARE_ACCOUNT_ID`: your account ID,
+- variable `CLOUDFLARE_PAGES_PROJECT`: the name of an existing Pages project.
+
+Cloudflare Pages serves from the root, so the build uses the default base `/`.
+The repository publishes no hosted URL; you deploy your own copy.
 
 ## Project layout
 

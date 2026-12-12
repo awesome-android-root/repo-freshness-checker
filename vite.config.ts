@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import browserslist from "browserslist";
 import tailwindcss from "@tailwindcss/vite";
 import preact from "@preact/preset-vite";
 import { defineConfig, type Plugin } from "vite";
@@ -16,6 +17,32 @@ import { defineConfig, type Plugin } from "vite";
  *   `RFC_WEB_BASE=/repo-freshness-checker/ bun run web:build`.
  */
 const base = process.env.RFC_WEB_BASE ?? "/";
+
+/**
+ * The JS build target, derived from the `browserslist` field in package.json
+ * (currently `baseline 2025`). Each browser keeps its lowest supported version,
+ * written the way Vite and esbuild name targets, e.g. `chrome141`, `safari26.2`.
+ */
+function buildTargets(): string[] {
+  const names: Record<string, string> = {
+    chrome: "chrome",
+    edge: "edge",
+    firefox: "firefox",
+    safari: "safari",
+    ios_saf: "ios",
+  };
+  const floors = new Map<string, number>();
+  const root = fileURLToPath(new URL(".", import.meta.url));
+  for (const entry of browserslist(undefined, { path: root })) {
+    const [name, version] = entry.split(" ");
+    const browser = name ? names[name] : undefined;
+    if (!browser || !version) continue;
+    // Ranges such as "26.6-26.7" start at the first version.
+    const value = Number.parseFloat(version.split("-")[0] ?? version);
+    floors.set(browser, Math.min(floors.get(browser) ?? Infinity, value));
+  }
+  return [...floors].map(([browser, value]) => `${browser}${value}`);
+}
 
 /**
  * Emits `sw.js` for offline support. The precache list is the app shell plus
@@ -67,7 +94,7 @@ export default defineConfig({
   build: {
     outDir: "../dist/web",
     emptyOutDir: true,
-    target: "es2022",
+    target: buildTargets(),
     sourcemap: "hidden",
     reportCompressedSize: false,
   },

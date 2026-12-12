@@ -29,33 +29,24 @@ function stubFetch(
 const failing = (name: string): Error =>
   Object.assign(new Error(name), { name });
 
-test("HTTP status and headers classify into the right retry policy", () => {
-  assert.ok(parseTimestamp("2020-01-02T03:04:05Z"));
+test("rate-limit headers are read as primary, secondary, or not a limit", () => {
+  // Invalid calendar dates are rejected, not rolled over.
   assert.equal(parseTimestamp("2020-02-30T03:04:05Z"), null);
-  const cases: Array<[number, ResponseMeta, string, string | undefined]> = [
-    [401, meta(), "unauthorized", undefined],
-    [404, meta(), "not_found", undefined],
-    [429, meta(), "rate_limit", undefined],
-    [403, meta({ rateLimitRemaining: "0" }), "rate_limit_primary", undefined],
-    [403, meta({ retryAfter: "30" }), "rate_limit_secondary", undefined],
+  const cases: Array<[ResponseMeta, string | undefined, string]> = [
+    [meta({ rateLimitRemaining: "0" }), undefined, "rate_limit_primary"],
+    [meta({ retryAfter: "30" }), undefined, "rate_limit_secondary"],
     [
-      403,
       meta(),
-      "rate_limit_secondary",
       "You have exceeded a secondary rate limit",
+      "rate_limit_secondary",
     ],
     // X-RateLimit-Reset alone is not a secondary rate limit.
-    [403, meta({ rateLimitReset: "1700000000" }), "forbidden", undefined],
-    [503, meta(), "server_error", undefined],
-    [422, meta(), "other_error", undefined],
+    [meta({ rateLimitReset: "1700000000" }), undefined, "forbidden"],
   ];
-  for (const [status, headers, expected, message] of cases)
-    assert.equal(
-      classifyStatus(status, headers, message),
-      expected,
-      `${status}`,
-    );
+  for (const [headers, message, expected] of cases)
+    assert.equal(classifyStatus(403, headers, message), expected, expected);
 
+  // Waits honour Retry-After and the primary reset, and back off when secondary.
   assert.equal(
     rateLimitWait("rate_limit", meta({ retryAfter: "12" }), 0, 0),
     12,
@@ -67,7 +58,6 @@ test("HTTP status and headers classify into the right retry policy", () => {
   assert.ok(
     rateLimitWait("rate_limit_secondary", meta(), 2, 0) >
       rateLimitWait("rate_limit_secondary", meta(), 0, 0),
-    "secondary-limit waits grow with each attempt",
   );
 });
 

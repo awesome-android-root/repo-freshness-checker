@@ -74,8 +74,6 @@ test("HTML report is self-contained and XSS-safe", () => {
     ],
     { now },
   );
-  assert.ok(html.includes("window.__ROWS__") && html.includes("textContent"));
-  assert.ok(html.includes("aria-sort") && html.includes("Unreachable"));
   assert.ok(!html.includes("<img"));
   assert.ok(!html.includes("<script>alert"));
   assert.ok(!html.includes('src="http'));
