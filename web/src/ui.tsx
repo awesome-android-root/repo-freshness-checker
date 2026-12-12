@@ -15,12 +15,9 @@ import { formatInteger, utcDate } from "../../src/core/format.ts";
 
 /** The only status palette in the app; the HTML report keeps its own copy. */
 const TONE: Record<DisplayStatus, string> = {
-  Active: "var(--active)",
   Aging: "var(--aging)",
-  Old: "var(--old)",
   Stale: "var(--stale)",
   Archived: "var(--archived)",
-  Unknown: "var(--unknown)",
   Unreachable: "var(--danger)",
 };
 
@@ -38,7 +35,8 @@ export function facets(results: readonly RepoRecord[], now: Date): Facet[] {
   const counts = new Map<StatusKey, number>();
   for (const record of results) {
     const key = bucket(record, now);
-    counts.set(key, (counts.get(key) ?? 0) + 1);
+    // Unflagged repositories are not a facet, so they are not counted here.
+    if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
   }
   return STATUS_BUCKETS.map(([key, label, range]) => ({
     key,
@@ -53,10 +51,12 @@ export const ageOf = (record: RepoRecord, now: Date): string => {
   return days === null ? "—" : ageString(days);
 };
 
-export const statusOf = (record: RepoRecord, now: Date): DisplayStatus =>
+export const statusOf = (record: RepoRecord, now: Date): DisplayStatus | null =>
   statusLabel(ageDays(record, now), record.archived);
 
-export function Badge({ status }: { status: DisplayStatus }) {
+export function Badge({ status }: { status: DisplayStatus | null }) {
+  // A repository with no flag is shown plainly: it is neither stale nor aging.
+  if (status === null) return <span className="faint">—</span>;
   return (
     <span className="badge" style={{ color: TONE[status] }}>
       <span className="dot" aria-hidden="true" />
@@ -176,7 +176,7 @@ export interface Fact {
   readonly pushedTitle: string;
   readonly age: string;
   readonly stars: string;
-  readonly status: DisplayStatus;
+  readonly status: DisplayStatus | null;
   readonly sources: readonly string[];
 }
 

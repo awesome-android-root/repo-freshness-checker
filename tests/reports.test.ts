@@ -19,17 +19,20 @@ const record = (
   sources: [],
 });
 
-test("Markdown report: buckets, grouping, incomplete accounting", () => {
-  // One day is the difference between two published buckets per boundary.
-  for (const [days, bucket] of [
-    [365, "active"],
-    [366, "aging"],
-    [1096, "old"],
-    [1826, "stale"],
+test("health flags: stale at 18 months, aging at 12, archived by flag", () => {
+  // Boundaries: 364 days is unflagged, 365 starts aging, 548 starts stale.
+  for (const [days, flag] of [
+    [364, null],
+    [365, "aging"],
+    [547, "aging"],
+    [548, "stale"],
   ] as const)
-    assert.equal(bucketForDays(days), bucket, `${days}d`);
-  assert.equal(statusLabel(null, false), "Unknown");
+    assert.equal(bucketForDays(days), flag, `${days}d`);
+  assert.equal(statusLabel(null, false), null);
+  assert.equal(statusLabel(null, true), "Archived");
+});
 
+test("Markdown report: flags first, incomplete accounting", () => {
   const markdown = renderMarkdownReport(
     [
       record("o/active", 10),
@@ -44,15 +47,15 @@ test("Markdown report: buckets, grouping, incomplete accounting", () => {
     [{ name: "o/dead", url: "https://github.com/o/dead", error: "Timeout" }],
     { now, cancelled: true, total: 10 },
   );
-  // Order is oldest-first: the staleness ranking is the product, not a view detail.
+  // Stale, then aging, then archived; unflagged repositories last.
   const names = [...markdown.matchAll(/^\|\s*\d+\s+\|\s*\[([^\]]+)\]\(/gm)].map(
     (m) => m[1] ?? "",
   );
   assert.deepEqual(names.slice(0, 4), [
-    "o/old",
-    "o/archived",
     "o/stale",
+    "o/old",
     "o/aging",
+    "o/archived",
   ]);
   for (const token of ["Incomplete report", "9 of 10", "1 unprocessed"])
     assert.ok(markdown.includes(token), token);

@@ -1,7 +1,6 @@
-export type StatusKey =
-  "active" | "aging" | "old" | "stale" | "archived" | "unknown";
-export type DisplayStatus =
-  "Active" | "Aging" | "Old" | "Stale" | "Archived" | "Unknown" | "Unreachable";
+/** The only health flags. A repository with none of them is simply not flagged. */
+export type StatusKey = "aging" | "stale" | "archived";
+export type DisplayStatus = "Aging" | "Stale" | "Archived" | "Unreachable";
 export type ReportFormat = "md" | "html" | "both";
 export type HealthLabel =
   "Excellent" | "Fair" | "Poor" | "Critical" | "No data";

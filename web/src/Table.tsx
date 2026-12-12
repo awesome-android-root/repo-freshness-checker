@@ -11,13 +11,12 @@ import { Button, Empty, Input, Badge, factOf, type Fact } from "./ui.tsx";
 type SortKey = "name" | "pushed" | "age" | "stars" | "status";
 type Filter = "all" | StatusKey;
 
-const RANK: Record<StatusKey, number> = {
-  old: 0,
-  stale: 1,
+/** Stale first, then aging, archived, and unflagged last. */
+const RANK: Record<StatusKey | "none", number> = {
+  stale: 0,
+  aging: 1,
   archived: 2,
-  aging: 3,
-  active: 4,
-  unknown: 5,
+  none: 3,
 };
 
 /** One comparator per column; direction is applied once by the caller. */
@@ -29,7 +28,8 @@ const COMPARE: Record<
   pushed: (a, b) => (a.date?.getTime() ?? -1) - (b.date?.getTime() ?? -1),
   age: (a, b, now) => (ageDays(a, now) ?? -1) - (ageDays(b, now) ?? -1),
   stars: (a, b) => a.stars - b.stars,
-  status: (a, b, now) => RANK[bucket(a, now)] - RANK[bucket(b, now)],
+  status: (a, b, now) =>
+    RANK[bucket(a, now) ?? "none"] - RANK[bucket(b, now) ?? "none"],
 };
 
 const COLUMNS: ReadonlyArray<readonly [SortKey, string, string]> = [
@@ -369,7 +369,7 @@ export function RepoTable({
 function DetailBody({ record, now }: { record: RepoRecord; now: Date }) {
   const fact: Fact = factOf(record, now);
   const rows: ReadonlyArray<readonly [string, string]> = [
-    ["Status", fact.status],
+    ["Status", fact.status ?? "Not flagged"],
     ["Last push", fact.pushed],
     ["Age", fact.age],
     ["Stars", fact.stars],

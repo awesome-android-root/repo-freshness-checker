@@ -218,9 +218,9 @@ export function App() {
         ) : null}
 
         <footer className="footer">
-          Active &lt; 1 yr · Aging 1–3 yrs · Old 3–5 yrs · Stale &gt; 5 yrs ·
-          Archived · Unknown. Health = share of live repositories pushed within
-          the past year.
+          Stale: no update for 18+ months · Aging: 12–18 months · Archived ·
+          Unreachable. Health = share of live repositories with neither a stale
+          nor an aging flag.
         </footer>
       </main>
     </div>

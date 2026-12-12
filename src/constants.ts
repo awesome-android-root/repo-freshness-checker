@@ -17,6 +17,9 @@ export const MAX_RETRIES = 3;
 export const SECONDARY_MIN_WAIT_SECONDS = 60;
 export const DAY_MS = 86_400_000;
 export const YEAR_DAYS = 365;
+/** Health thresholds, in days since the last update. 18 months is 547.5 days. */
+export const AGING_DAYS = 365;
+export const STALE_DAYS = 548;
 
 /**
  * Pinned REST API version. GitHub selects this version when the header is

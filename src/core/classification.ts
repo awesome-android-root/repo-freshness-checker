@@ -1,4 +1,4 @@
-import { DAY_MS, YEAR_DAYS } from "../constants.ts";
+import { AGING_DAYS, DAY_MS, STALE_DAYS, YEAR_DAYS } from "../constants.ts";
 import type {
   DisplayStatus,
   ErrorRecord,
@@ -9,26 +9,22 @@ import type {
 } from "./types.ts";
 
 export type { Summary } from "./types.ts";
+
+/** The flags shown in reports and filters, most urgent first. */
 export const STATUS_BUCKETS: ReadonlyArray<
   readonly [StatusKey, DisplayStatus, string]
 > = [
-  ["active", "Active", "< 1 yr"],
-  ["aging", "Aging", "1-3 yrs"],
-  ["old", "Old", "3-5 yrs"],
-  ["stale", "Stale", "5+ yrs"],
+  ["stale", "Stale", "no update for 18+ months"],
+  ["aging", "Aging", "no update for 12-18 months"],
   ["archived", "Archived", "read-only"],
-  ["unknown", "Unknown", "no push date"],
 ];
 export const STATUS_LABEL: Record<StatusKey, DisplayStatus> = {
-  active: "Active",
   aging: "Aging",
-  old: "Old",
   stale: "Stale",
   archived: "Archived",
-  unknown: "Unknown",
 };
 
-/** Human-readable label for how metadata was obtained this run. */
+/** Days since the last update, or null when GitHub reported no date. */
 export function ageDays(
   record: Pick<RepoRecord, "date">,
   now: Date,
@@ -37,33 +33,30 @@ export function ageDays(
     ? null
     : Math.max(0, Math.floor((now.getTime() - record.date.getTime()) / DAY_MS));
 }
-export function bucketForDays(
-  days: number,
-): Exclude<StatusKey, "archived" | "unknown"> {
-  return days > 5 * YEAR_DAYS
-    ? "stale"
-    : days > 3 * YEAR_DAYS
-      ? "old"
-      : days > YEAR_DAYS
-        ? "aging"
-        : "active";
+
+/** The flag for an age, or null when the repository is not flagged. */
+export function bucketForDays(days: number): StatusKey | null {
+  return days >= STALE_DAYS ? "stale" : days >= AGING_DAYS ? "aging" : null;
 }
+
 export function bucket(
   record: RepoRecord | Pick<RepoRecord, "date" | "archived">,
   now: Date,
-): StatusKey {
+): StatusKey | null {
   if (record.archived) return "archived";
   const days = ageDays(record, now);
-  return days === null ? "unknown" : bucketForDays(days);
+  return days === null ? null : bucketForDays(days);
 }
+
 export function statusLabel(
   days: number | null,
   archived: boolean,
-): DisplayStatus {
-  return STATUS_LABEL[
-    archived ? "archived" : days === null ? "unknown" : bucketForDays(days)
-  ];
+): DisplayStatus | null {
+  if (archived) return "Archived";
+  const flag = days === null ? null : bucketForDays(days);
+  return flag === null ? null : STATUS_LABEL[flag];
 }
+
 export function ageString(days: number): string {
   if (days <= 0) return "today";
   const years = Math.trunc(days / YEAR_DAYS);
@@ -90,20 +83,13 @@ export function summarize(
   errors: readonly ErrorRecord[],
   now: Date,
 ): Summary {
-  const counts: Record<StatusKey, number> = {
-    active: 0,
-    aging: 0,
-    old: 0,
-    stale: 0,
-    archived: 0,
-    unknown: 0,
-  };
+  const counts: Record<StatusKey, number> = { aging: 0, stale: 0, archived: 0 };
   const dated: RepoRecord[] = [];
   const ages: number[] = [];
   let stars = 0;
   for (const record of results) {
-    const status = bucket(record, now);
-    counts[status] += 1;
+    const flag = bucket(record, now);
+    if (flag) counts[flag] += 1;
     stars += record.stars;
     if (record.date) {
       dated.push(record);
@@ -112,8 +98,12 @@ export function summarize(
   }
   dated.sort((a, b) => (a.date?.getTime() ?? 0) - (b.date?.getTime() ?? 0));
   ages.sort((a, b) => a - b);
-  const live = results.length - counts.archived - counts.unknown;
-  const fresh = counts.active;
+  // Live = reachable, dated and not archived. Of those, anything not flagged
+  // was updated within the last 12 months.
+  const live = results.filter(
+    (record) => !record.archived && record.date,
+  ).length;
+  const fresh = live - counts.aging - counts.stale;
   const ratio = live ? fresh / live : 0;
   const healthLabel: HealthLabel = !live
     ? "No data"
