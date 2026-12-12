@@ -7,11 +7,12 @@ import {
 import type { Sleep } from "./time.ts";
 import type {
   ErrorRecord,
+  ProcessResult,
   ProgressInfo,
   RateLimitInfo,
-  RepoRecord,
+  RepoFailure,
   RepoPair,
-  ProcessResult,
+  RepoRecord,
 } from "./types.ts";
 
 export interface ProcessOptions {
@@ -24,6 +25,25 @@ export interface ProcessOptions {
   readonly onLog: (message: string) => void;
   readonly onProgress: (info: ProgressInfo) => void;
   readonly initialRate: RateLimitInfo | null;
+}
+
+/** Error text once retries are spent, and the wait before the next attempt. */
+const exhausted = (info: RepoFailure): string =>
+  info.retry?.kind === "rate-limit"
+    ? "Rate-limited (retries exhausted)"
+    : `${info.error} (retries exhausted)`;
+
+function backoff(
+  info: RepoFailure,
+  attempt: number,
+  nowMs: number,
+): { wait: number; label: string } {
+  if (info.retry?.kind !== "rate-limit")
+    return { wait: Math.min(60, 2 ** (attempt + 1)), label: info.error };
+  return {
+    wait: rateLimitWait(info.retry.limit, info.meta, attempt, nowMs / 1000),
+    label: "Rate-limited",
+  };
 }
 
 type PairOutcome =
@@ -50,11 +70,7 @@ export async function processRepos(
   const onLog = options.onLog;
   const onProgress = options.onProgress;
   const coordinator = new RateLimitCoordinator(signal, sleeper, now);
-  if (options.initialRate !== null)
-    coordinator.setInitial(
-      options.initialRate.remaining,
-      options.initialRate.resetTs,
-    );
+  if (options.initialRate !== null) coordinator.setInitial(options.initialRate);
   const total = repos.length;
   if (total === 0)
     return {
@@ -105,24 +121,10 @@ export async function processRepos(
       if (attempt >= maxRetries)
         return {
           kind: "error",
-          record: {
-            name,
-            url,
-            error:
-              info.retry.kind === "rate-limit"
-                ? "Rate-limited (retries exhausted)"
-                : `${info.error} (retries exhausted)`,
-          },
+          record: { name, url, error: exhausted(info) },
         };
-      const wait =
-        info.retry.kind === "rate-limit"
-          ? rateLimitWait(info.retry.limit, info.meta, attempt, now() / 1000)
-          : Math.min(60, 2 ** (attempt + 1));
-      onLog(
-        info.retry.kind === "rate-limit"
-          ? `Rate-limited - waiting ${Math.round(wait)}s ...`
-          : `${info.error} - retrying in ${Math.round(wait)}s ...`,
-      );
+      const { wait, label } = backoff(info, attempt, now());
+      onLog(`${label} - waiting ${Math.round(wait)}s ...`);
       await sleeper(wait, signal);
     }
   };
@@ -143,8 +145,9 @@ export async function processRepos(
           },
         };
       }
-      if (outcome.kind === "cancelled") return;
-      if (outcome.kind === "aborted") return;
+      // Cancelled and aborted pairs had no real outcome: stop the worker, and
+      // leave them in the unprocessed accounting.
+      if (outcome.kind === "cancelled" || outcome.kind === "aborted") return;
       if (outcome.kind === "ok") results.push(outcome.record);
       else errors.push(outcome.record);
       processed += 1;
@@ -166,9 +169,11 @@ export async function processRepos(
   await Promise.all(workers);
 
   // Deterministic report order: the order the repositories were discovered.
-  const order = new Map<string, number>();
-  repos.forEach((pair, index) =>
-    order.set(`${pair.owner}/${pair.repo}`.toLowerCase(), index),
+  const order = new Map(
+    repos.map((pair, index) => [
+      `${pair.owner}/${pair.repo}`.toLowerCase(),
+      index,
+    ]),
   );
   results.sort(
     (a: RepoRecord, b: RepoRecord): number =>

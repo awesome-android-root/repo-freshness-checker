@@ -74,9 +74,7 @@ export function ageString(days: number): string {
       ? `${months}m`
       : `${Math.trunc(days)}d`;
 }
-export function groupErrors(
-  errors: readonly ErrorRecord[],
-): Record<string, number> {
+function groupErrors(errors: readonly ErrorRecord[]): Record<string, number> {
   const counts = new Map<string, number>();
   for (const error of errors) {
     const key = error.error || "Unknown error";

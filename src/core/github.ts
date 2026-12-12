@@ -166,6 +166,17 @@ export function parseTimestamp(value: unknown): Date | null {
     : null;
 }
 
+const STATUS_CODES: Readonly<Record<number, ApiStatus>> = {
+  200: "ok",
+  401: "unauthorized",
+  403: "forbidden",
+  404: "not_found",
+  429: "rate_limit",
+  451: "unavailable",
+};
+
+const SECONDARY_HINT = /secondary rate limit|abuse detection/;
+
 /**
  * Classify an HTTP response using the status code plus the actual response
  * signals (rate-limit headers, Retry-After, and the GitHub message body).
@@ -178,23 +189,18 @@ export function parseTimestamp(value: unknown): Date | null {
 export function classifyStatus(
   status: number,
   meta: ResponseMeta,
-  message?: string,
+  message = "",
 ): ApiStatus {
-  if (status === 200) return "ok";
-  if (status === 401) return "unauthorized";
-  if (status === 404) return "not_found";
-  if (status === 451) return "unavailable";
-  if (status === 429) return "rate_limit";
-  if (status === 403) {
-    if (meta.rateLimitRemaining === "0") return "rate_limit_primary";
-    const text = (message ?? "").toLowerCase();
-    const secondaryMessage =
-      text.includes("secondary rate limit") || text.includes("abuse detection");
-    if (meta.retryAfter !== null || secondaryMessage)
-      return "rate_limit_secondary";
-    return "forbidden";
-  }
-  return status >= 500 && status < 600 ? "server_error" : "other_error";
+  if (status === 403)
+    return meta.rateLimitRemaining === "0"
+      ? "rate_limit_primary"
+      : meta.retryAfter !== null || SECONDARY_HINT.test(message.toLowerCase())
+        ? "rate_limit_secondary"
+        : "forbidden";
+  return (
+    STATUS_CODES[status] ??
+    (status >= 500 && status < 600 ? "server_error" : "other_error")
+  );
 }
 
 /**
@@ -208,31 +214,53 @@ export function rateLimitWait(
   attempt: number,
   nowSeconds = Date.now() / 1000,
 ): number {
-  const retryHeader = meta.retryAfter;
-  if (retryHeader !== null) {
-    const retry = Number(retryHeader);
-    if (Number.isFinite(retry)) return Math.max(1, retry);
-    const dateSeconds = Date.parse(retryHeader) / 1000;
-    if (Number.isFinite(dateSeconds))
-      return Math.max(1, dateSeconds - nowSeconds);
-  }
+  const header = meta.retryAfter;
   const reset = integer(meta.rateLimitReset);
-  if (reset !== null) return Math.max(2, reset - Math.trunc(nowSeconds) + 2);
-  return (
-    SECONDARY_MIN_WAIT_SECONDS *
-    (kind === "rate_limit_secondary" ? 2 ** Math.min(attempt, 4) : 1)
-  );
+  // First finite candidate wins; the floor differs per source (the reset
+  // timestamp gets a 2s grace, header values only 1s).
+  const candidates: ReadonlyArray<readonly [number, number]> = [
+    [header === null ? NaN : Number(header), 1],
+    [header === null ? NaN : Date.parse(header) / 1000 - nowSeconds, 1],
+    [reset === null ? NaN : reset - Math.trunc(nowSeconds) + 2, 2],
+  ];
+  const found = candidates.find(([seconds]) => Number.isFinite(seconds));
+  return found
+    ? Math.max(found[1], found[0])
+    : SECONDARY_MIN_WAIT_SECONDS *
+        (kind === "rate_limit_secondary" ? 2 ** Math.min(attempt, 4) : 1);
 }
+
+interface Quota {
+  readonly limit: number | null;
+  readonly remaining: number | null;
+  readonly resetTs: number | null;
+}
+
+const NO_QUOTA: Quota = { limit: null, remaining: null, resetTs: null };
 
 function failure(
   message: string,
   level: TokenFailure["level"] = "error",
-  limit: number | null = null,
-  remaining: number | null = null,
-  resetTs: number | null = null,
+  quota: Quota = NO_QUOTA,
 ): TokenFailure {
-  return { ok: false, level, login: null, limit, remaining, resetTs, message };
+  return { ok: false, level, login: null, ...quota, message };
 }
+
+const TOKEN_MESSAGES: Readonly<
+  Record<number, { readonly message: string; readonly level: "warn" | "error" }>
+> = {
+  401: {
+    message: "Token rejected by GitHub - invalid, expired or revoked",
+    level: "error",
+  },
+  403: {
+    message:
+      "Forbidden. For an org/SSO token, authorise it at https://github.com/settings/tokens",
+    level: "error",
+  },
+};
+
+const EXHAUSTED_TOKEN = "Token may be valid, but its rate limit is exhausted";
 
 function parseMessage(text: string): string {
   try {
@@ -243,6 +271,63 @@ function parseMessage(text: string): string {
   }
 }
 
+/** Failure text and retry policy per classified status, resolved by tables. */
+const OUTCOMES: Readonly<
+  Record<
+    Exclude<ApiStatus, "ok">,
+    { readonly error: string; readonly retry?: RetryPolicy }
+  >
+> = {
+  unauthorized: { error: "Unauthorized (401) - token rejected" },
+  forbidden: { error: "Forbidden (403)" },
+  not_found: { error: "Not found (deleted / private)" },
+  unavailable: { error: "Unavailable (DMCA / legal)" },
+  rate_limit: {
+    error: "Rate-limited",
+    retry: { kind: "rate-limit", limit: "rate_limit" },
+  },
+  rate_limit_primary: {
+    error: "Rate-limited",
+    retry: { kind: "rate-limit", limit: "rate_limit_primary" },
+  },
+  rate_limit_secondary: {
+    error: "Rate-limited",
+    retry: { kind: "rate-limit", limit: "rate_limit_secondary" },
+  },
+  server_error: { error: "Server error", retry: { kind: "transient" } },
+  other_error: { error: "Unexpected response" },
+};
+
+const outcomeFor = (kind: Exclude<ApiStatus, "ok">, status: number): string =>
+  kind === "other_error" ? `HTTP ${status}` : OUTCOMES[kind].error;
+
+const retryFor = (kind: Exclude<ApiStatus, "ok">): RetryPolicy | undefined =>
+  OUTCOMES[kind].retry;
+
+/** Validate the three fields the tool actually reads, then map them. */
+function readRepo(text: string, meta: ResponseMeta): RepoInfo {
+  let data: RepoPayload;
+  try {
+    data = JSON.parse(text) as RepoPayload;
+  } catch {
+    return repoFailure("Malformed API response", meta);
+  }
+  const shaped =
+    (data.pushed_at === null || typeof data.pushed_at === "string") &&
+    typeof data.archived === "boolean" &&
+    typeof data.stargazers_count === "number" &&
+    Number.isFinite(data.stargazers_count);
+  if (!shaped) return repoFailure("Malformed API response", meta);
+  const success: RepoSuccess = {
+    ok: true,
+    pushedAt: parseTimestamp(data.pushed_at),
+    archived: data.archived,
+    stars: Math.trunc(data.stargazers_count),
+    meta,
+  };
+  return success;
+}
+
 export function makeGitHubClient(authToken: string): GitHubClient {
   async function checkToken(
     token: string,
@@ -250,13 +335,11 @@ export function makeGitHubClient(authToken: string): GitHubClient {
   ): Promise<TokenInfo> {
     token = token.trim();
     if (!token)
-      return failure(
-        "No token - unauthenticated (60 requests/hour)",
-        "warn",
-        60,
-        null,
-        null,
-      );
+      return failure("No token - unauthenticated (60 requests/hour)", "warn", {
+        limit: 60,
+        remaining: null,
+        resetTs: null,
+      });
     let response: HttpResponse;
     try {
       response = await request(
@@ -272,9 +355,11 @@ export function makeGitHubClient(authToken: string): GitHubClient {
           : `Cannot reach GitHub (${errorMessage(error)})`,
       );
     }
-    const limit = integer(response.meta.rateLimitLimit);
-    const remaining = integer(response.meta.rateLimitRemaining);
-    const resetTs = integer(response.meta.rateLimitReset);
+    const quota: Quota = {
+      limit: integer(response.meta.rateLimitLimit),
+      remaining: integer(response.meta.rateLimitRemaining),
+      resetTs: integer(response.meta.rateLimitReset),
+    };
     if (response.status === 200) {
       let login = "?";
       try {
@@ -287,43 +372,16 @@ export function makeGitHubClient(authToken: string): GitHubClient {
         ok: true,
         level: "ok",
         login,
-        limit,
-        remaining,
-        resetTs,
+        ...quota,
         message: `Valid - authenticated as ${login}`,
       };
     }
-    if (response.status === 401)
-      return failure(
-        "Token rejected by GitHub - invalid, expired or revoked",
-        "error",
-        limit,
-        remaining,
-        resetTs,
-      );
-    if (response.status === 403)
-      return remaining === 0
-        ? failure(
-            "Token may be valid, but its rate limit is exhausted",
-            "warn",
-            limit,
-            remaining,
-            resetTs,
-          )
-        : failure(
-            "Forbidden. For an org/SSO token, authorise it at https://github.com/settings/tokens",
-            "error",
-            limit,
-            remaining,
-            resetTs,
-          );
-    return failure(
-      `GitHub returned HTTP ${response.status}`,
-      "error",
-      limit,
-      remaining,
-      resetTs,
-    );
+    if (response.status === 403 && quota.remaining === 0)
+      return failure(EXHAUSTED_TOKEN, "warn", quota);
+    const known = TOKEN_MESSAGES[response.status];
+    return known
+      ? failure(known.message, known.level, quota)
+      : failure(`GitHub returned HTTP ${response.status}`, "error", quota);
   }
 
   /** Fetch repository metadata fresh from the API (nothing is cached). */
@@ -355,50 +413,9 @@ export function makeGitHubClient(authToken: string): GitHubClient {
     }
     const { status, meta, text } = response;
     const kind = classifyStatus(status, meta, parseMessage(text));
-    switch (kind) {
-      case "ok": {
-        let data: RepoPayload;
-        try {
-          data = JSON.parse(text) as RepoPayload;
-        } catch {
-          return repoFailure("Malformed API response", meta);
-        }
-        if (
-          (data.pushed_at !== null && typeof data.pushed_at !== "string") ||
-          typeof data.archived !== "boolean" ||
-          typeof data.stargazers_count !== "number" ||
-          !Number.isFinite(data.stargazers_count)
-        )
-          return repoFailure("Malformed API response", meta);
-        const success: RepoSuccess = {
-          ok: true,
-          pushedAt: parseTimestamp(data.pushed_at),
-          archived: data.archived,
-          stars: Math.trunc(data.stargazers_count),
-          meta,
-        };
-        return success;
-      }
-      case "not_found":
-        return repoFailure("Not found (deleted / private)", meta);
-      case "unavailable":
-        return repoFailure("Unavailable (DMCA / legal)", meta);
-      case "unauthorized":
-        return repoFailure("Unauthorized (401) - token rejected", meta);
-      case "forbidden":
-        return repoFailure("Forbidden (403)", meta);
-      case "rate_limit":
-      case "rate_limit_primary":
-      case "rate_limit_secondary":
-        return repoFailure("Rate-limited", meta, {
-          kind: "rate-limit",
-          limit: kind,
-        });
-      case "server_error":
-        return repoFailure("Server error", meta, { kind: "transient" });
-      default:
-        return repoFailure(`HTTP ${status}`, meta);
-    }
+    if (kind === "ok") return readRepo(text, meta);
+    const retry: RetryPolicy | undefined = retryFor(kind);
+    return repoFailure(outcomeFor(kind, status), meta, retry);
   }
   return { checkToken, fetchRepo };
 }
@@ -424,25 +441,24 @@ export class RateLimitCoordinator {
     this.sleeper = sleeper;
     this.now = now;
   }
-  setInitial(remaining: number | null, resetTs: number | null): void {
-    this.remaining = remaining;
-    this.resetTs = resetTs;
+  setInitial(quota: {
+    remaining: number | null;
+    resetTs: number | null;
+  }): void {
+    this.remaining = quota.remaining;
+    this.resetTs = quota.resetTs;
   }
   noteResponse(meta: ResponseMeta): void {
-    const remaining = integer(meta.rateLimitRemaining);
-    const reset = integer(meta.rateLimitReset);
-    if (remaining !== null) this.remaining = remaining;
-    if (reset !== null) this.resetTs = reset;
+    this.remaining = integer(meta.rateLimitRemaining) ?? this.remaining;
+    this.resetTs = integer(meta.rateLimitReset) ?? this.resetTs;
   }
   async waitUntilReset(log: ((message: string) => void) | null): Promise<void> {
-    const aborted = this.signal !== null && this.signal.aborted;
-    if (this.remaining === null || this.remaining > 0 || aborted) return;
+    if (this.remaining === null || this.remaining > 0 || this.signal?.aborted)
+      return;
     const nowSeconds = this.now() / 1000;
-    const resetAt = this.resetTs !== null ? this.resetTs : nowSeconds;
-    const wait = Math.max(0, resetAt - nowSeconds) + 2;
-    if (log !== null)
-      log(`Rate limit exhausted - waiting ${Math.round(wait)}s for reset`);
+    const wait = Math.max(0, (this.resetTs ?? nowSeconds) - nowSeconds) + 2;
+    log?.(`Rate limit exhausted - waiting ${Math.round(wait)}s for reset`);
     await this.sleeper(wait, this.signal);
-    if (!(this.signal !== null && this.signal.aborted)) this.remaining = null;
+    if (!this.signal?.aborted) this.remaining = null;
   }
 }

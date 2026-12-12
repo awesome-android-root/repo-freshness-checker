@@ -231,7 +231,9 @@ bun run bench           # in-process benchmarks
 ```
 
 The release build compiles with scriptc's `--strict` mode and uses no Node
-islands. The `fetch()` response object is the sole runtime-typed boundary and
+islands. Because it compiles to native code, a few constructs are avoided on
+purpose: shared structural callback types and closures over union types stay
+inline with concrete annotations. The `fetch()` response object is the sole runtime-typed boundary and
 carries a `// scriptc-allow SC6107` comment with its reason; everything else is
 statically compiled.
 
@@ -244,8 +246,11 @@ Layout:
 - `src/storage` - CLI-only atomic writes and the token store.
 - `src/reports` - pure renderers (`markdown.ts`, `html.ts`, `render.ts`) and the
   CLI-only writer (`files.ts`).
-- `web` - Vite application: components, browser adapters (`lib/`), the scan
-  hook, and CSS-variable design tokens in `web/src/styles.css`.
+- `web` - Vite application (8 files): `App.tsx` (shell and state), `Steps.tsx`
+  (import, preview, scan, results), `Table.tsx` (sortable table + detail),
+  `ui.tsx` (design primitives and repository facts), `model.ts` (File API
+  import, preview, downloads, formatting), `useScan.ts` (the scan state machine
+  and engine wiring), `styles.css` (design tokens), `main.tsx`.
 - `tsconfig.json` (native) and `tsconfig.web.json` (browser) are separate; the
   browser graph imports no `node:*` module and no filesystem API.
 

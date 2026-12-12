@@ -195,10 +195,10 @@ test("token checks and the shared rate-limit coordinator", async (t) => {
     },
     () => 0,
   );
-  coordinator.setInitial(5, 100);
+  coordinator.setInitial({ remaining: 5, resetTs: 100 });
   await coordinator.waitUntilReset(null);
   assert.equal(waits, 0);
-  coordinator.setInitial(0, 100);
+  coordinator.setInitial({ remaining: 0, resetTs: 100 });
   await coordinator.waitUntilReset(null);
   assert.equal(waits, 1);
   coordinator.noteResponse(meta({ rateLimitRemaining: "1" }));
