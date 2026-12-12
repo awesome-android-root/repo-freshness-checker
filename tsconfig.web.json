@@ -21,7 +21,9 @@
     "moduleDetection": "force",
     "isolatedModules": true,
     "skipLibCheck": true,
-    "noEmit": true
+    "noEmit": true,
+    "noImplicitReturns": true,
+    "noUncheckedSideEffectImports": true
   },
   "include": [
     "web/**/*.ts",

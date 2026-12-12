@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import process from "node:process";
 import { writeTextAtomic } from "./storage.ts";
 import type { ConfigPaths } from "../core/types.ts";
 
@@ -9,7 +10,7 @@ export async function loadToken(paths: ConfigPaths): Promise<string> {
   } catch {
     // A missing or unreadable token store falls back to the environment.
   }
-  return process.env.GITHUB_TOKEN?.trim() ?? "";
+  return process.env["GITHUB_TOKEN"]?.trim() ?? "";
 }
 
 export async function saveToken(

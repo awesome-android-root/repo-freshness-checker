@@ -233,9 +233,16 @@ bun run bench           # in-process benchmarks
 The release build compiles with scriptc's `--strict` mode and uses no Node
 islands. Because it compiles to native code, a few constructs are avoided on
 purpose: shared structural callback types and closures over union types stay
-inline with concrete annotations. The `fetch()` response object is the sole runtime-typed boundary and
-carries a `// scriptc-allow SC6107` comment with its reason; everything else is
-statically compiled.
+inline with concrete annotations. Untyped values (`unknown`, including
+`JSON.parse` output) also force a function into scriptc's slower dynamic tier,
+so API payloads stay named interfaces with `typeof` guards rather than `as
+unknown` narrowing. The `fetch()` response object is the only remaining
+runtime-typed boundary and carries a `// scriptc-allow SC6107` comment with its
+reason; everything else is statically compiled.
+
+TypeScript runs from the 7.1 line (`7.1.1-rc`). Its own native compiler checks
+both graphs in about 0.2 s; `--checkers` and `--singleThreaded` make no
+measurable difference at this project size, so neither is configured.
 
 Layout:
 

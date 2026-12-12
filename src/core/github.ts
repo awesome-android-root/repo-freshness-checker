@@ -272,9 +272,11 @@ function parseMessage(text: string): string {
 }
 
 /** Failure text and retry policy per classified status, resolved by tables. */
+type FailureStatus = Exclude<ApiStatus, "ok">;
+
 const OUTCOMES: Readonly<
   Record<
-    Exclude<ApiStatus, "ok">,
+    FailureStatus,
     { readonly error: string; readonly retry?: RetryPolicy }
   >
 > = {
@@ -298,10 +300,10 @@ const OUTCOMES: Readonly<
   other_error: { error: "Unexpected response" },
 };
 
-const outcomeFor = (kind: Exclude<ApiStatus, "ok">, status: number): string =>
+const outcomeFor = (kind: FailureStatus, status: number): string =>
   kind === "other_error" ? `HTTP ${status}` : OUTCOMES[kind].error;
 
-const retryFor = (kind: Exclude<ApiStatus, "ok">): RetryPolicy | undefined =>
+const retryFor = (kind: FailureStatus): RetryPolicy | undefined =>
   OUTCOMES[kind].retry;
 
 /** Validate the three fields the tool actually reads, then map them. */
