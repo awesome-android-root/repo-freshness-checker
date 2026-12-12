@@ -15,6 +15,7 @@ import { formatInteger, utcDate } from "../../src/core/format.ts";
 
 /** The only status palette in the app; the HTML report keeps its own copy. */
 const TONE: Record<DisplayStatus, string> = {
+  Active: "var(--active)",
   Aging: "var(--aging)",
   Stale: "var(--stale)",
   Archived: "var(--archived)",

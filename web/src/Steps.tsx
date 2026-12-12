@@ -705,7 +705,7 @@ export function ResultsStep({
             value={summary.healthLabel}
             note={
               summary.live
-                ? `${pct(summary.fresh, summary.live)} not flagged`
+                ? `${pct(summary.fresh, summary.live)} under 1 yr`
                 : "no live repos"
             }
           />

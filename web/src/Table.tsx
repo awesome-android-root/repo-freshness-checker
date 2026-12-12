@@ -11,12 +11,13 @@ import { Button, Empty, Input, Badge, factOf, type Fact } from "./ui.tsx";
 type SortKey = "name" | "pushed" | "age" | "stars" | "status";
 type Filter = "all" | StatusKey;
 
-/** Stale first, then aging, archived, and unflagged last. */
+/** Stale first, then aging, archived, active, and no date last. */
 const RANK: Record<StatusKey | "none", number> = {
   stale: 0,
   aging: 1,
   archived: 2,
-  none: 3,
+  active: 3,
+  none: 4,
 };
 
 /** One comparator per column; direction is applied once by the caller. */
@@ -369,7 +370,7 @@ export function RepoTable({
 function DetailBody({ record, now }: { record: RepoRecord; now: Date }) {
   const fact: Fact = factOf(record, now);
   const rows: ReadonlyArray<readonly [string, string]> = [
-    ["Status", fact.status ?? "Not flagged"],
+    ["Status", fact.status ?? "No date"],
     ["Last push", fact.pushed],
     ["Age", fact.age],
     ["Stars", fact.stars],

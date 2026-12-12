@@ -10,15 +10,17 @@ import type {
 
 export type { Summary } from "./types.ts";
 
-/** The flags shown in reports and filters, most urgent first. */
+/** Health categories in reading order. Archived is shown separately. */
 export const STATUS_BUCKETS: ReadonlyArray<
   readonly [StatusKey, DisplayStatus, string]
 > = [
-  ["stale", "Stale", "no update for 18+ months"],
-  ["aging", "Aging", "no update for 12-18 months"],
+  ["active", "Active", "under 1 year"],
+  ["aging", "Aging", "1-1.5 years"],
+  ["stale", "Stale", "1.5+ years"],
   ["archived", "Archived", "read-only"],
 ];
 export const STATUS_LABEL: Record<StatusKey, DisplayStatus> = {
+  active: "Active",
   aging: "Aging",
   stale: "Stale",
   archived: "Archived",
@@ -34,11 +36,12 @@ export function ageDays(
     : Math.max(0, Math.floor((now.getTime() - record.date.getTime()) / DAY_MS));
 }
 
-/** The flag for an age, or null when the repository is not flagged. */
-export function bucketForDays(days: number): StatusKey | null {
-  return days >= STALE_DAYS ? "stale" : days >= AGING_DAYS ? "aging" : null;
+/** The health category for an age in days. */
+export function bucketForDays(days: number): Exclude<StatusKey, "archived"> {
+  return days >= STALE_DAYS ? "stale" : days >= AGING_DAYS ? "aging" : "active";
 }
 
+/** Null only when GitHub reported no date and the repository is not archived. */
 export function bucket(
   record: RepoRecord | Pick<RepoRecord, "date" | "archived">,
   now: Date,
@@ -53,8 +56,7 @@ export function statusLabel(
   archived: boolean,
 ): DisplayStatus | null {
   if (archived) return "Archived";
-  const flag = days === null ? null : bucketForDays(days);
-  return flag === null ? null : STATUS_LABEL[flag];
+  return days === null ? null : STATUS_LABEL[bucketForDays(days)];
 }
 
 export function ageString(days: number): string {
@@ -83,13 +85,18 @@ export function summarize(
   errors: readonly ErrorRecord[],
   now: Date,
 ): Summary {
-  const counts: Record<StatusKey, number> = { aging: 0, stale: 0, archived: 0 };
+  const counts: Record<StatusKey, number> = {
+    active: 0,
+    aging: 0,
+    stale: 0,
+    archived: 0,
+  };
   const dated: RepoRecord[] = [];
   const ages: number[] = [];
   let stars = 0;
   for (const record of results) {
-    const flag = bucket(record, now);
-    if (flag) counts[flag] += 1;
+    const status = bucket(record, now);
+    if (status) counts[status] += 1;
     stars += record.stars;
     if (record.date) {
       dated.push(record);
@@ -98,12 +105,10 @@ export function summarize(
   }
   dated.sort((a, b) => (a.date?.getTime() ?? 0) - (b.date?.getTime() ?? 0));
   ages.sort((a, b) => a - b);
-  // Live = reachable, dated and not archived. Of those, anything not flagged
-  // was updated within the last 12 months.
-  const live = results.filter(
-    (record) => !record.archived && record.date,
-  ).length;
-  const fresh = live - counts.aging - counts.stale;
+  // Live = reachable, dated and not archived. Health is the share of those
+  // updated within the last 12 months.
+  const live = counts.active + counts.aging + counts.stale;
+  const fresh = counts.active;
   const ratio = live ? fresh / live : 0;
   const healthLabel: HealthLabel = !live
     ? "No data"

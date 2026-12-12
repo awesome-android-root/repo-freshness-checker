@@ -19,16 +19,17 @@ const record = (
   sources: [],
 });
 
-test("health flags: stale at 18 months, aging at 12, archived by flag", () => {
-  // Boundaries: 364 days is unflagged, 365 starts aging, 548 starts stale.
-  for (const [days, flag] of [
-    [364, null],
+test("health categories: active under 12 months, aging, stale at 18, archived", () => {
+  // Boundaries: 364 days is active, 365 starts aging, 548 starts stale.
+  for (const [days, category] of [
+    [364, "active"],
     [365, "aging"],
     [547, "aging"],
     [548, "stale"],
   ] as const)
-    assert.equal(bucketForDays(days), flag, `${days}d`);
+    assert.equal(bucketForDays(days), category, `${days}d`);
   assert.equal(statusLabel(null, false), null);
+  assert.equal(statusLabel(10, false), "Active");
   assert.equal(statusLabel(null, true), "Archived");
 });
 
@@ -47,7 +48,7 @@ test("Markdown report: flags first, incomplete accounting", () => {
     [{ name: "o/dead", url: "https://github.com/o/dead", error: "Timeout" }],
     { now, cancelled: true, total: 10 },
   );
-  // Stale, then aging, then archived; unflagged repositories last.
+  // Stale, then aging, archived, active; no date last.
   const names = [...markdown.matchAll(/^\|\s*\d+\s+\|\s*\[([^\]]+)\]\(/gm)].map(
     (m) => m[1] ?? "",
   );

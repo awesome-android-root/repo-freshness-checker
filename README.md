@@ -56,6 +56,22 @@ count and reset time that GitHub returns; it does not hardcode quotas.
 - A token is visible to other JavaScript running in the same origin. Use a
   fine-grained, read-only token and a dedicated browser profile if that matters.
 
+## Install and offline use
+
+The production build is an installable app. It ships a web manifest, an SVG
+icon with PNG fallbacks (including a maskable icon and an Apple touch icon), and
+a service worker (`sw.js`) that caches the app shell and every static file it
+loads. After the first visit the app opens with no network.
+
+- A scan still needs a connection to GitHub, and the app says so when offline.
+- GitHub API responses and cross-origin requests are never cached, so no
+  repository data or token-bearing request is stored.
+- Each build gets its own cache, named from a hash of its contents. The old
+  cache is removed once the new worker takes over. The new worker waits until
+  open tabs are closed, so a running scan is never interrupted.
+- The service worker is registered only in production builds, never in
+  `bun run web:dev`.
+
 ## Static deployment
 
 `dist/web` is plain static files; host it anywhere. The base path is

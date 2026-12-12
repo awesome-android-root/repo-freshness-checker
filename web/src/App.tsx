@@ -12,13 +12,25 @@ import {
   ScanStep,
   SetupStep,
 } from "./Steps.tsx";
-import { Button } from "./ui.tsx";
+import { Button, Note } from "./ui.tsx";
 
 type Theme = "light" | "dark";
 
 const THEME_KEY = "rfc-theme";
 
 export function App() {
+  // The app opens offline from its cache, but a scan needs GitHub.
+  const [online, setOnline] = useState(() => navigator.onLine);
+  useEffect(() => {
+    const up = (): void => setOnline(true);
+    const down = (): void => setOnline(false);
+    window.addEventListener("online", up);
+    window.addEventListener("offline", down);
+    return () => {
+      window.removeEventListener("online", up);
+      window.removeEventListener("offline", down);
+    };
+  }, []);
   const [theme, setTheme] = useState<Theme>(() =>
     document.documentElement.dataset.theme === "dark" ? "dark" : "light",
   );
@@ -151,6 +163,12 @@ export function App() {
       </header>
 
       <main className="mx-auto max-w-[1180px] space-y-3 px-4 py-4 sm:px-6">
+        {online ? null : (
+          <Note tone="warn">
+            You are offline. The app opened from its cache, but scanning needs a
+            connection to GitHub.
+          </Note>
+        )}
         <Stepper stages={stages} next={next} />
         <div className="grid gap-3 lg:grid-cols-2">
           <ImportStep
@@ -218,9 +236,9 @@ export function App() {
         ) : null}
 
         <footer className="footer">
-          Stale: no update for 18+ months · Aging: 12–18 months · Archived ·
-          Unreachable. Health = share of live repositories with neither a stale
-          nor an aging flag.
+          Active: under 1 year · Aging: 1–1.5 years · Stale: 1.5+ years ·
+          Archived · Unreachable. Health = share of live repositories that are
+          active (updated within the past year).
         </footer>
       </main>
     </div>

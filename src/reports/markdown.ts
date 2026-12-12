@@ -15,7 +15,8 @@ const STATUS_ORDER: Record<StatusKey | "none", number> = {
   stale: 0,
   aging: 1,
   archived: 2,
-  none: 3,
+  active: 3,
+  none: 4,
 };
 
 export interface ReportOptions {
@@ -44,7 +45,7 @@ export function renderMarkdownReport(
   const lines = [
     "# Repository Freshness\n",
     `_${utcMinute(now)} UTC | ${summary.total} repositories in report_`,
-    `**${summary.healthLabel}** - ${percent(summary.ratio)} of live repos were updated not flagged as stale or aging (${summary.fresh} of ${summary.live}).\n`,
+    `**${summary.healthLabel}** - ${percent(summary.ratio)} of live repos were updated updated within the past year (${summary.fresh} of ${summary.live}).\n`,
     "| Status | Range | Count | Share |",
     "|:--|:--|--:|--:|",
   ];
@@ -70,7 +71,7 @@ export function renderMarkdownReport(
   lines.push(
     `${facts.join(" | ")}\n`,
     "## Repositories\n",
-    `Grouped by flag: Stale, Aging, Archived, then not flagged; oldest first within each group. ${summary.totalOk} of ${summary.total} reachable.\n`,
+    `Grouped by status: Stale, Aging, Archived, Active, then no date; oldest first within each status. ${summary.totalOk} of ${summary.total} reachable.\n`,
     "| # | Repository | Last push | Age | Stars | Status |",
     "|--:|:--|:--|--:|--:|:--|",
   );
@@ -108,7 +109,7 @@ export function renderMarkdownReport(
   }
   lines.push(
     "---",
-    `<sub>Repo Freshness Checker v${VERSION} | health: Stale &ge;18 months since last update | Aging &ge;12 months | Archived | Unreachable repositories are listed separately</sub>`,
+    `<sub>Repo Freshness Checker v${VERSION} | buckets by age of last push: Active &lt;1 yr | Aging 1-1.5 yrs | Stale 1.5+ yrs | Archived | No date</sub>`,
   );
   return `${lines.join("\n")}\n`;
 }
