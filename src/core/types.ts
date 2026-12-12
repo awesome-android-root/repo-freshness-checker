@@ -123,10 +123,17 @@ export interface GitHubClient {
 }
 
 export interface ProgressInfo {
+  /** Repositories with an outcome (success or error). */
   cur: number;
   total: number;
   eta: number;
   rate: number;
+  /** Of `cur`, how many were checked successfully. */
+  ok: number;
+  batchesDone: number;
+  batchesTotal: number;
+  /** Requests currently in flight. */
+  inFlight: number;
 }
 
 export interface ProcessResult {

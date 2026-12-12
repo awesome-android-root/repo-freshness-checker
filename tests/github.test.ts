@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "bun:test";
+import { errorGroup } from "../src/core/errors.ts";
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -360,4 +361,16 @@ test("GraphQL errors map to retry policy and never throw", async () => {
       body,
     );
   }
+});
+
+test("errors group by what the user can act on", () => {
+  assert.equal(errorGroup("Not found (deleted / private)"), "not-found");
+  assert.equal(
+    errorGroup("Forbidden (token cannot read this repository)"),
+    "forbidden",
+  );
+  assert.equal(errorGroup("Rate-limited (retries exhausted)"), "rate-limited");
+  assert.equal(errorGroup("Timeout"), "network");
+  assert.equal(errorGroup("Cannot reach GitHub (boom)"), "network");
+  assert.equal(errorGroup("Malformed API response"), "other");
 });

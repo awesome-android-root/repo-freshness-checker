@@ -9,6 +9,8 @@ import {
   type Pick,
 } from "./model.ts";
 import { useScan } from "./useScan.ts";
+import { Stepper, type Stage, type StageState } from "./Stepper.tsx";
+import type { RepoRecord } from "../../src/core/types.ts";
 import {
   ImportStep,
   PreviewStep,
@@ -45,17 +47,72 @@ export function App() {
     }
   }, [theme]);
 
+  // Re-importing a file that is already loaded would double-count its links.
   const ingest = useCallback(async (pick: Pick): Promise<void> => {
     const next = await readMarkdown(pick);
+    setImported((previous) => {
+      const known = new Set(previous.docs.map((doc) => doc.source));
+      const fresh = next.docs.filter((doc) => !known.has(doc.source));
+      const duplicates = next.docs.length - fresh.length;
+      return {
+        docs: [...previous.docs, ...fresh],
+        problems: [
+          ...previous.problems,
+          ...next.problems,
+          ...(duplicates
+            ? [`Skipped ${duplicates} file(s) already imported.`]
+            : []),
+        ],
+      };
+    });
+  }, []);
+
+  const removeDoc = useCallback((source: string): void => {
     setImported((previous) => ({
-      docs: [...previous.docs, ...next.docs],
-      problems: [...previous.problems, ...next.problems],
+      docs: previous.docs.filter((doc) => doc.source !== source),
+      problems: previous.problems,
     }));
   }, []);
 
   const running = scan.scan.kind === "running";
   const done = scan.scan.kind === "done" ? scan.scan : null;
   const setup = scan.scan.kind === "idle" || scan.scan.kind === "failed";
+
+  // The current view of the results table, reported by the table itself.
+  // Downloads use it, so a filtered or searched table exports what is shown.
+  const [view, setView] = useState<readonly RepoRecord[] | null>(null);
+
+  const hasDocs = model.docs.length > 0;
+  const hasRepos = model.repos.length > 0;
+  const stage = (complete: boolean, current: boolean): StageState =>
+    complete ? "complete" : current ? "current" : "pending";
+  const stages: Stage[] = [
+    { id: "import", label: "Import", state: stage(hasDocs, !hasDocs) },
+    {
+      id: "review",
+      label: "Review repositories",
+      state: stage(hasRepos, hasDocs && !hasRepos),
+    },
+    {
+      id: "scan",
+      label: "Configure and scan",
+      state: stage(done !== null, hasRepos && done === null),
+    },
+    {
+      id: "results",
+      label: "Results and export",
+      state: stage(false, done !== null),
+    },
+  ];
+  const next = running
+    ? "Scanning. Cancel at any time; completed results are kept."
+    : done
+      ? "Explore the results or download a report."
+      : !hasDocs
+        ? "Add Markdown files that contain GitHub repository links."
+        : !hasRepos
+          ? "No GitHub repository links found yet. Add files that contain them."
+          : "Review the repositories below, then start the scan.";
 
   return (
     <div className="min-h-dvh">
@@ -99,6 +156,7 @@ export function App() {
       </header>
 
       <main className="mx-auto max-w-[1180px] space-y-3 px-4 py-4 sm:px-6">
+        <Stepper stages={stages} next={next} />
         <div className="grid gap-3 lg:grid-cols-2">
           <ImportStep
             disabled={running}
@@ -108,6 +166,7 @@ export function App() {
           <PreviewStep
             preview={model}
             disabled={running}
+            onRemove={removeDoc}
             onClear={() => setImported({ docs: [], problems: [] })}
           />
         </div>
@@ -147,15 +206,20 @@ export function App() {
             total={done.total}
             cancelled={done.result.cancelled}
             now={new Date()}
-            onDownload={(format) =>
+            view={view}
+            onView={setView}
+            onDownload={(format) => {
+              // A filtered view exports only the repositories it shows.
+              const filtered =
+                view !== null && view.length < done.result.results.length;
               saveReports(format, {
-                results: done.result.results,
-                errors: done.result.errors,
-                total: done.total,
+                results: filtered ? view : done.result.results,
+                errors: filtered ? [] : done.result.errors,
+                total: filtered ? view.length : done.total,
                 cancelled: done.result.cancelled,
                 now: new Date(),
-              })
-            }
+              });
+            }}
           />
         ) : null}
 

@@ -119,8 +119,8 @@ export function Tile({
 }: {
   label: string;
   value: string;
-  note?: string;
-  alert?: boolean;
+  note?: string | undefined;
+  alert?: boolean | undefined;
 }) {
   return (
     <div>

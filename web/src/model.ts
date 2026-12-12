@@ -12,7 +12,11 @@ import type {
 export interface Doc {
   readonly source: string;
   readonly text: string;
+  readonly bytes: number;
 }
+
+/** Above these, the import is still accepted but a warning is shown. */
+export const LARGE_IMPORT = { files: 500, bytes: 5_000_000 } as const;
 
 export interface Imported {
   readonly docs: readonly Doc[];
@@ -74,7 +78,7 @@ async function readOne(
   problems: string[],
 ): Promise<Doc | null> {
   try {
-    return { source: path, text: await file.text() };
+    return { source: path, text: await file.text(), bytes: file.size };
   } catch {
     problems.push(`Cannot read ${path}`);
     return null;
@@ -156,6 +160,13 @@ export function saveReports(
     }, index * 150);
   }
 }
+
+export const bytesLabel = (bytes: number): string =>
+  bytes < 1_000
+    ? `${bytes} B`
+    : bytes < 1_000_000
+      ? `${(bytes / 1_000).toFixed(1)} kB`
+      : `${(bytes / 1_000_000).toFixed(1)} MB`;
 
 export const pct = (part: number, whole: number): string =>
   whole > 0 ? `${Math.round((part / whole) * 100)}%` : "—";

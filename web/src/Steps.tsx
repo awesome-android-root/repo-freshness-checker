@@ -19,6 +19,7 @@ import {
   MIN_BATCH,
 } from "../../src/constants.ts";
 import { formatInteger } from "../../src/core/format.ts";
+import { errorGroup, type ErrorGroup } from "../../src/core/errors.ts";
 import { summarize } from "../../src/core/classification.ts";
 import type {
   ErrorRecord,
@@ -26,6 +27,8 @@ import type {
   TokenInfo,
 } from "../../src/core/types.ts";
 import {
+  LARGE_IMPORT,
+  bytesLabel,
   pct,
   duration,
   rate,
@@ -38,6 +41,22 @@ import { RepoTable } from "./Table.tsx";
 import { Button, Card, Input, Note, Tile, facets, toneOf } from "./ui.tsx";
 
 const MARKDOWN_ACCEPT = ".md,.markdown,text/markdown";
+/** Scans at least this large ask for confirmation before cancelling. */
+const LARGE_SCAN = 100;
+const GROUP_LABEL: Record<ErrorGroup, string> = {
+  "not-found": "Not found or private",
+  forbidden: "Forbidden",
+  "rate-limited": "Rate limited",
+  network: "Network",
+  other: "Other",
+};
+const GROUP_ORDER: readonly ErrorGroup[] = [
+  "not-found",
+  "forbidden",
+  "rate-limited",
+  "network",
+  "other",
+];
 
 /** Import: files, drag and drop, folder picker with a graceful fallback. */
 export function ImportStep({
@@ -149,13 +168,17 @@ export function ImportStep({
 export function PreviewStep({
   preview,
   onClear,
+  onRemove,
   disabled,
 }: {
   preview: Preview;
   onClear: () => void;
+  onRemove: (source: string) => void;
   disabled: boolean;
 }) {
   const { docs, repos, problems, matched } = preview;
+  const bytes = docs.reduce((sum, doc) => sum + doc.bytes, 0);
+  const large = docs.length > LARGE_IMPORT.files || bytes > LARGE_IMPORT.bytes;
   return (
     <Card
       step="02"
@@ -169,7 +192,7 @@ export function PreviewStep({
             onClick={onClear}
           >
             <Trash2 size={13} aria-hidden="true" />
-            Clear
+            Clear all
           </Button>
         ) : null
       }
@@ -185,6 +208,7 @@ export function PreviewStep({
         <div className="space-y-2.5">
           <p className="t-meta">
             <span className="mono">{docs.length}</span> files ·{" "}
+            <span className="mono">{bytesLabel(bytes)}</span> ·{" "}
             <span className="mono">{repos.length}</span> unique repositories ·{" "}
             <span className="mono">{matched}</span> files matched
             {problems.length ? (
@@ -194,6 +218,12 @@ export function PreviewStep({
               </span>
             ) : null}
           </p>
+          {large ? (
+            <Note tone="warn">
+              Large import: {docs.length} files, {bytesLabel(bytes)}. The scan
+              will take a while and can be cancelled at any time.
+            </Note>
+          ) : null}
           {problems.map((problem) => (
             <Note key={problem} tone="warn">
               {problem}
@@ -224,6 +254,44 @@ export function PreviewStep({
               ))}
             </ul>
           )}
+          <details>
+            <summary className="label cursor-pointer">
+              Files ({docs.length})
+            </summary>
+            <ul className="scroll-list mt-2">
+              {docs.map((doc) => {
+                const links = repos.filter((repo) =>
+                  repo.sources.includes(doc.source),
+                ).length;
+                return (
+                  <li key={doc.source}>
+                    <span className="mono t-meta min-w-0 break-all">
+                      {doc.source}
+                    </span>
+                    <span className="faint t-micro">
+                      {bytesLabel(doc.bytes)} ·{" "}
+                      {links ? (
+                        `${links} repositor${links === 1 ? "y" : "ies"}`
+                      ) : (
+                        <span style={{ color: "var(--warn)" }}>
+                          no repository links
+                        </span>
+                      )}
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={disabled}
+                      aria-label={`Remove ${doc.source}`}
+                      onClick={() => onRemove(doc.source)}
+                    >
+                      <Trash2 size={13} aria-hidden="true" />
+                    </Button>
+                  </li>
+                );
+              })}
+            </ul>
+          </details>
         </div>
       )}
     </Card>
@@ -300,7 +368,19 @@ export function SetupStep({
             </div>
           </div>
           <p className="hint mt-1">
-            Memory only — never stored, logged, or written to reports.
+            Optional. Without a token GitHub allows 60 requests an hour; a token
+            allows 5,000. Create a{" "}
+            <a
+              href="https://github.com/settings/personal-access-tokens/new"
+              target="_blank"
+              rel="noreferrer"
+              className="underline"
+            >
+              fine-grained token
+            </a>{" "}
+            with <strong>no extra permissions</strong>: fine-grained tokens
+            already read public repositories. Memory only, never stored or
+            written to reports.
           </p>
           {tokenStatus ? (
             <p
@@ -309,7 +389,12 @@ export function SetupStep({
             >
               <span
                 style={{
-                  color: tokenStatus.ok ? "var(--ok)" : "var(--danger)",
+                  color:
+                    tokenStatus.level === "ok"
+                      ? "var(--ok)"
+                      : tokenStatus.level === "warn"
+                        ? "var(--warn)"
+                        : "var(--danger)",
                 }}
               >
                 {tokenStatus.message}
@@ -376,19 +461,19 @@ export function ScanStep({
   onCancel: () => void;
   onReset: () => void;
 }) {
+  // Large scans take minutes; cancelling one needs a second, deliberate click.
+  const [confirming, setConfirming] = useState(false);
   if (scan.kind === "idle") return null;
   const total =
-    scan.kind === "running"
-      ? scan.total
-      : scan.kind === "done"
-        ? scan.total
-        : 0;
-  const done =
-    scan.kind === "done"
-      ? scan.result.results.length + scan.result.errors.length
-      : scan.kind === "running"
-        ? (scan.progress?.cur ?? 0)
-        : 0;
+    scan.kind === "running" || scan.kind === "done" ? scan.total : 0;
+  const progress = scan.kind === "running" ? scan.progress : null;
+  const finished = scan.kind === "done" ? scan.result : null;
+  const checked = finished
+    ? finished.results.length + finished.errors.length
+    : (progress?.cur ?? 0);
+  const ok = finished ? finished.results.length : (progress?.ok ?? 0);
+  const failed = checked - ok;
+  const left = total - checked;
   const title =
     scan.kind === "done"
       ? scan.result.cancelled
@@ -397,6 +482,13 @@ export function ScanStep({
       : scan.kind === "failed"
         ? "Scan failed"
         : "Scanning";
+  const cancel = (): void => {
+    if (total >= LARGE_SCAN && !confirming) setConfirming(true);
+    else {
+      setConfirming(false);
+      onCancel();
+    }
+  };
   return (
     <Card
       step="03"
@@ -407,7 +499,7 @@ export function ScanStep({
             variant="danger"
             size="sm"
             disabled={scan.cancelling}
-            onClick={onCancel}
+            onClick={cancel}
           >
             <CircleStop size={13} aria-hidden="true" />
             {scan.cancelling ? "Cancelling…" : "Cancel scan"}
@@ -421,6 +513,20 @@ export function ScanStep({
       }
     >
       <div className="space-y-2.5">
+        {confirming && scan.kind === "running" ? (
+          <Note tone="warn">
+            <span className="flex flex-wrap items-center gap-2">
+              Stop this scan? {left} repositories are still unchecked. Completed
+              results are kept.
+              <Button size="sm" variant="danger" onClick={cancel}>
+                Stop scan
+              </Button>
+              <Button size="sm" onClick={() => setConfirming(false)}>
+                Keep scanning
+              </Button>
+            </span>
+          </Note>
+        ) : null}
         {scan.kind !== "failed" ? (
           <>
             <div
@@ -430,12 +536,12 @@ export function ScanStep({
               aria-label="Repositories checked"
               aria-valuemin={0}
               aria-valuemax={total}
-              aria-valuenow={done}
+              aria-valuenow={checked}
             >
               <div
                 className="h-full"
                 style={{
-                  width: `${total ? (done / total) * 100 : 0}%`,
+                  width: `${total ? (checked / total) * 100 : 0}%`,
                   background:
                     scan.kind === "done" && scan.result.cancelled
                       ? "var(--warn)"
@@ -446,31 +552,57 @@ export function ScanStep({
             <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <Tile
                 label="Checked"
-                value={`${done} / ${total}`}
-                note={pct(done, total)}
+                value={`${checked} / ${total}`}
+                note={pct(checked, total)}
               />
+              <Tile label="Successful" value={formatInteger(ok)} />
+              <Tile
+                label="Failed"
+                value={formatInteger(failed)}
+                note="checked, with an error"
+                alert={failed > 0}
+              />
+              {scan.kind === "done" ? (
+                <Tile
+                  label="Unprocessed"
+                  value={formatInteger(scan.result.unprocessed)}
+                  note="never checked"
+                  alert={scan.result.unprocessed > 0}
+                />
+              ) : (
+                <Tile
+                  label="Remaining"
+                  value={formatInteger(left)}
+                  note="not yet checked"
+                />
+              )}
               <Tile
                 label="Rate"
-                value={rate(
-                  scan.kind === "running" ? (scan.progress?.rate ?? 0) : 0,
-                )}
+                value={rate(progress?.rate ?? 0)}
+                note={
+                  progress
+                    ? `batch ${progress.batchesDone} / ${progress.batchesTotal}`
+                    : undefined
+                }
+              />
+              <Tile
+                label="In flight"
+                value={String(progress?.inFlight ?? 0)}
+                note="requests"
               />
               <Tile
                 label="ETA"
                 value={
-                  scan.kind === "running" &&
-                  scan.progress &&
-                  scan.progress.eta > 0
-                    ? duration(scan.progress.eta)
-                    : "—"
+                  progress && progress.eta > 0 ? duration(progress.eta) : "—"
                 }
               />
               <Tile
-                label="Unprocessed"
+                label="Batches"
                 value={
-                  scan.kind === "done" ? String(scan.result.unprocessed) : "—"
+                  progress
+                    ? `${progress.batchesDone} / ${progress.batchesTotal}`
+                    : "—"
                 }
-                alert={scan.kind === "done" && scan.result.unprocessed > 0}
               />
             </dl>
           </>
@@ -487,25 +619,30 @@ export function ScanStep({
           </Note>
         )}
         {log.length ? (
-          <ul className="scroll-list mono t-micro" aria-live="polite">
-            {log.map((event) => (
-              <li key={event.id}>
-                <span className="faint">
-                  {new Date(event.at).toISOString().slice(11, 19)}
-                </span>
-                <span
-                  style={{
-                    color:
-                      event.level === "rate-limit"
-                        ? "var(--warn)"
-                        : "var(--ink-dim)",
-                  }}
-                >
-                  {event.message}
-                </span>
-              </li>
-            ))}
-          </ul>
+          <details>
+            <summary className="label cursor-pointer">
+              Activity log ({log.length})
+            </summary>
+            <ul className="scroll-list mono t-micro mt-2" aria-live="polite">
+              {log.map((event) => (
+                <li key={event.id}>
+                  <span className="faint">
+                    {new Date(event.at).toISOString().slice(11, 19)}
+                  </span>
+                  <span
+                    style={{
+                      color:
+                        event.level === "rate-limit"
+                          ? "var(--warn)"
+                          : "var(--ink-dim)",
+                    }}
+                  >
+                    {event.message}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </details>
         ) : null}
       </div>
     </Card>
@@ -519,6 +656,8 @@ export function ResultsStep({
   total,
   cancelled,
   now,
+  view,
+  onView,
   onDownload,
 }: {
   results: readonly RepoRecord[];
@@ -526,12 +665,20 @@ export function ResultsStep({
   total: number;
   cancelled: boolean;
   now: Date;
+  /** The rows the table currently shows, or null before it reports. */
+  view: readonly RepoRecord[] | null;
+  onView: (rows: readonly RepoRecord[]) => void;
   onDownload: (format: "md" | "html" | "both") => void;
 }) {
   const summary = summarize(results, errors, now);
   const unprocessed = total - results.length - errors.length;
   const fresh = facets(results, now);
   const reachable = summary.totalOk;
+  const filtered = view !== null && view.length < results.length;
+  const groups = GROUP_ORDER.map((group) => ({
+    group,
+    items: errors.filter((error) => errorGroup(error.error) === group),
+  })).filter(({ items }) => items.length > 0);
   return (
     <div className="space-y-3">
       {cancelled || unprocessed > 0 ? (
@@ -566,6 +713,12 @@ export function ResultsStep({
           </div>
         }
       >
+        {filtered && view !== null ? (
+          <Note tone="info">
+            Downloads contain the {view.length} repositories in the current view
+            (filter and search applied), not all {results.length}.
+          </Note>
+        ) : null}
         <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
           <Tile label="Discovered" value={formatInteger(total)} />
           <Tile label="Reachable" value={formatInteger(reachable)} />
@@ -631,29 +784,46 @@ export function ResultsStep({
           </span>
         </header>
         <div className="p-3">
-          <RepoTable results={results} now={now} />
+          <RepoTable results={results} now={now} onView={onView} />
         </div>
       </div>
 
       {errors.length ? (
         <Card title={`Unreachable (${errors.length})`}>
-          <ul className="scroll-list">
-            {errors.map((error) => (
-              <li key={error.name}>
-                <a
-                  className="mono t-meta"
-                  href={error.url}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  {error.name}
-                </a>
-                <span style={{ color: "var(--danger)" }} className="t-meta">
-                  {error.error}
-                </span>
+          <ul className="mb-3 flex flex-wrap gap-1.5 t-micro">
+            {groups.map(({ group, items }) => (
+              <li key={group} className="badge">
+                {GROUP_LABEL[group]} · {items.length}
               </li>
             ))}
           </ul>
+          <div className="space-y-3">
+            {groups.map(({ group, items }) => (
+              <section key={group} aria-label={GROUP_LABEL[group]}>
+                <h3 className="label">{GROUP_LABEL[group]}</h3>
+                <ul className="scroll-list">
+                  {items.map((error) => (
+                    <li key={error.name}>
+                      <a
+                        className="mono t-meta"
+                        href={error.url}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        {error.name}
+                      </a>
+                      <span
+                        style={{ color: "var(--danger)" }}
+                        className="t-meta"
+                      >
+                        {error.error}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ))}
+          </div>
         </Card>
       ) : null}
     </div>

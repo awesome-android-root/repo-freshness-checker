@@ -1,5 +1,5 @@
 import { Copy, ExternalLink, Search, X } from "lucide-preact";
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import {
   ageDays,
   bucket,
@@ -43,14 +43,18 @@ const COLUMNS: ReadonlyArray<readonly [SortKey, string, string]> = [
 export function RepoTable({
   results,
   now,
+  onView,
 }: {
   results: readonly RepoRecord[];
   now: Date;
+  /** Reports the rows currently shown, after filter, search and sort. */
+  onView?: (rows: readonly RepoRecord[]) => void;
 }) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
+  // Stale first: the order a maintainer usually wants to act on.
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({
-    key: "pushed",
+    key: "status",
     desc: false,
   });
   const [open, setOpen] = useState<string | null>(null);
@@ -67,6 +71,10 @@ export function RepoTable({
     )
     .sort((a, b) => COMPARE[sort.key](a, b, now) * (sort.desc ? -1 : 1));
   const selected = rows.find((record) => record.name === open) ?? null;
+  // Keyed on content, not identity: `rows` is a new array on every render, and
+  // reporting it on each render would loop through the parent.
+  const viewKey = rows.map((record) => record.name).join("\n");
+  useEffect(() => onView?.(rows), [viewKey]);
 
   const copy = async (key: string, text: string): Promise<void> => {
     try {
