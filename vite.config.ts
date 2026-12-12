@@ -28,10 +28,13 @@ export default defineConfig({
     host: "0.0.0.0",
     port: 5173,
     strictPort: false,
+    // Served through a proxied preview host in sandboxed environments.
+    allowedHosts: true,
   },
   preview: {
     host: "0.0.0.0",
     port: 4173,
     strictPort: false,
+    allowedHosts: true,
   },
 });
