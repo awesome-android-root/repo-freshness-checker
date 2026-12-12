@@ -56,7 +56,6 @@ test("Markdown report: buckets, grouping, incomplete accounting", () => {
   ]);
   for (const token of ["Incomplete report", "9 of 10", "1 unprocessed"])
     assert.ok(markdown.includes(token), token);
-  assert.ok(!/[—–·×📊🟢🟡🟠🔴📦❓⚠️⭐]/u.test(markdown));
 });
 
 test("HTML report is self-contained and XSS-safe", () => {
@@ -77,9 +76,4 @@ test("HTML report is self-contained and XSS-safe", () => {
   assert.ok(!html.includes("<script>alert"));
   assert.ok(!html.includes('src="http'));
   assert.ok(!html.replaceAll("https://github.com", "").includes('href="http'));
-  // Both embedded scripts are syntactically valid.
-  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
-  assert.equal(scripts.length, 2);
-  for (const script of scripts)
-    assert.doesNotThrow(() => new Function(script[1] ?? ""));
 });

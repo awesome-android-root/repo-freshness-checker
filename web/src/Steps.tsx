@@ -42,6 +42,11 @@ import { Button, Card, Input, Note, Tile, facets, toneOf } from "./ui.tsx";
 
 const MARKDOWN_ACCEPT = ".md,.markdown,text/markdown";
 /** Scans at least this large ask for confirmation before cancelling. */
+const clock = new Intl.DateTimeFormat(undefined, { timeStyle: "medium" });
+const fileList = new Intl.ListFormat(undefined, {
+  style: "narrow",
+  type: "unit",
+});
 const LARGE_SCAN = 100;
 const GROUP_LABEL: Record<ErrorGroup, string> = {
   "not-found": "Not found or private",
@@ -248,7 +253,7 @@ export function PreviewStep({
                     {repo.owner}/{repo.repo}
                   </a>
                   <span className="faint min-w-0 break-words t-micro">
-                    {repo.sources.join(", ")}
+                    {fileList.format(repo.sources)}
                   </span>
                 </li>
               ))}
@@ -461,8 +466,9 @@ export function ScanStep({
   onCancel: () => void;
   onReset: () => void;
 }) {
-  // Large scans take minutes; cancelling one needs a second, deliberate click.
-  const [confirming, setConfirming] = useState(false);
+  // Large scans take minutes, so cancelling one goes through a native modal
+  // dialog: focus is trapped, Escape dismisses it, and the page behind is inert.
+  const confirmDialog = useRef<HTMLDialogElement>(null);
   if (scan.kind === "idle") return null;
   const total =
     scan.kind === "running" || scan.kind === "done" ? scan.total : 0;
@@ -482,12 +488,9 @@ export function ScanStep({
       : scan.kind === "failed"
         ? "Scan failed"
         : "Scanning";
-  const cancel = (): void => {
-    if (total >= LARGE_SCAN && !confirming) setConfirming(true);
-    else {
-      setConfirming(false);
-      onCancel();
-    }
+  const askCancel = (): void => {
+    if (total >= LARGE_SCAN) confirmDialog.current?.showModal();
+    else onCancel();
   };
   return (
     <Card
@@ -499,7 +502,7 @@ export function ScanStep({
             variant="danger"
             size="sm"
             disabled={scan.cancelling}
-            onClick={cancel}
+            onClick={askCancel}
           >
             <CircleStop size={13} aria-hidden="true" />
             {scan.cancelling ? "Cancelling…" : "Cancel scan"}
@@ -513,42 +516,47 @@ export function ScanStep({
       }
     >
       <div className="space-y-2.5">
-        {confirming && scan.kind === "running" ? (
-          <Note tone="warn">
-            <span className="flex flex-wrap items-center gap-2">
-              Stop this scan? {left} repositories are still unchecked. Completed
-              results are kept.
-              <Button size="sm" variant="danger" onClick={cancel}>
-                Stop scan
-              </Button>
-              <Button size="sm" onClick={() => setConfirming(false)}>
+        <dialog
+          ref={confirmDialog}
+          className="confirm"
+          aria-labelledby="confirm-title"
+        >
+          <form method="dialog" className="space-y-4">
+            <h3 id="confirm-title" className="panel-title">
+              Stop this scan?
+            </h3>
+            <p className="dim t-ui">
+              {left} repositories are still unchecked. Completed results are
+              kept.
+            </p>
+            <div className="flex justify-end gap-2">
+              <Button type="submit" value="keep" autoFocus>
                 Keep scanning
               </Button>
-            </span>
-          </Note>
-        ) : null}
+              <Button
+                type="submit"
+                variant="danger"
+                value="stop"
+                onClick={onCancel}
+              >
+                Stop scan
+              </Button>
+            </div>
+          </form>
+        </dialog>
         {scan.kind !== "failed" ? (
           <>
-            <div
-              className="h-1.5 w-full overflow-hidden rounded-full"
-              style={{ background: "var(--raised)" }}
-              role="progressbar"
+            <progress
+              className="scan-progress"
+              data-state={
+                scan.kind === "done" && scan.result.cancelled
+                  ? "cancelled"
+                  : undefined
+              }
+              value={checked}
+              max={total || 1}
               aria-label="Repositories checked"
-              aria-valuemin={0}
-              aria-valuemax={total}
-              aria-valuenow={checked}
-            >
-              <div
-                className="h-full"
-                style={{
-                  width: `${total ? (checked / total) * 100 : 0}%`,
-                  background:
-                    scan.kind === "done" && scan.result.cancelled
-                      ? "var(--warn)"
-                      : "var(--accent)",
-                }}
-              />
-            </div>
+            />
             <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <Tile
                 label="Checked"
@@ -626,9 +634,7 @@ export function ScanStep({
             <ul className="scroll-list mono t-micro mt-2" aria-live="polite">
               {log.map((event) => (
                 <li key={event.id}>
-                  <span className="faint">
-                    {new Date(event.at).toISOString().slice(11, 19)}
-                  </span>
+                  <span className="faint">{clock.format(event.at)}</span>
                   <span
                     style={{
                       color:
@@ -675,10 +681,10 @@ export function ResultsStep({
   const fresh = facets(results, now);
   const reachable = summary.totalOk;
   const filtered = view !== null && view.length < results.length;
-  const groups = GROUP_ORDER.map((group) => ({
-    group,
-    items: errors.filter((error) => errorGroup(error.error) === group),
-  })).filter(({ items }) => items.length > 0);
+  const byGroup = Object.groupBy(errors, (error) => errorGroup(error.error));
+  const groups = GROUP_ORDER.flatMap((group) =>
+    byGroup[group] ? [{ group, items: byGroup[group] }] : [],
+  );
   return (
     <div className="space-y-3">
       {cancelled || unprocessed > 0 ? (

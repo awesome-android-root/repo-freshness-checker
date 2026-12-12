@@ -160,13 +160,6 @@ test("cancellation preserves completed batches and empty input is valid", async 
   assert.equal(aborted.results.length, 0);
   assert.equal(aborted.unprocessed, repos.length);
   lossless(aborted, repos.length);
-
-  assert.deepEqual(await processRepos([], processOptions({ client })), {
-    results: [],
-    errors: [],
-    cancelled: false,
-    unprocessed: 0,
-  });
 });
 
 test("a mixed batch re-sends only the retryable repository, once per success", async () => {

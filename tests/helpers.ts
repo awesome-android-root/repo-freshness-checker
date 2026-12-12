@@ -1,5 +1,5 @@
 import type { ProcessOptions } from "../src/core/processing.ts";
-import type { RepoInfo, RepoQuery } from "../src/core/types.ts";
+import type { RepoQuery } from "../src/core/types.ts";
 import type {
   GitHubClient,
   RepoSuccess,
@@ -48,14 +48,6 @@ export function fakeClient(
     }),
     ...overrides,
   };
-}
-
-/** Build a batch response from a per-repository answer function. */
-export function batchOf(
-  repos: readonly RepoQuery[],
-  answer: (pair: RepoQuery, index: number) => RepoInfo,
-): RepoInfo[] {
-  return repos.map(answer);
 }
 
 export function processOptions(

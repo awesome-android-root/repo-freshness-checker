@@ -69,7 +69,7 @@ export function RepoTable({
         record.name.toLowerCase().includes(needle) ||
         record.sources.some((source) => source.toLowerCase().includes(needle)),
     )
-    .sort((a, b) => COMPARE[sort.key](a, b, now) * (sort.desc ? -1 : 1));
+    .toSorted((a, b) => COMPARE[sort.key](a, b, now) * (sort.desc ? -1 : 1));
   const selected = rows.find((record) => record.name === open) ?? null;
   // Keyed on content, not identity: `rows` is a new array on every render, and
   // reporting it on each render would loop through the parent.
