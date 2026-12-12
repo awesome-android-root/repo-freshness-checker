@@ -5,9 +5,9 @@ import { defineConfig } from "vite";
 /**
  * Static browser build of the Repo Freshness Checker.
  *
- * - `root` is `web/`, so the Vite app and the native CLI entry point never mix.
- * - `outDir` is `dist/web` with an explicit clean of that directory only, so
- *   `dist/rfc` (the native executable) survives a web build.
+ * - `root` is `web/`, and `outDir` is `dist/web`, cleared on each build.
+ * - Sourcemaps are emitted without a `sourceMappingURL` comment, so browsers
+ *   fetch them only when DevTools is open.
  * - `base` is configurable for subpath hosting such as GitHub Pages:
  *   `RFC_WEB_BASE=/repo-freshness-checker/ bun run web:build`.
  */
@@ -21,7 +21,7 @@ export default defineConfig({
     outDir: "../dist/web",
     emptyOutDir: true,
     target: "es2022",
-    sourcemap: true,
+    sourcemap: "hidden",
     reportCompressedSize: false,
   },
   server: {
