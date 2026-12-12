@@ -6,11 +6,11 @@ leave your device, and the only network calls go to `api.github.com`.
 
 Workflow: **Import → Preview → Scan → Results**
 
-- **Import** Markdown files by picking, dragging and dropping, or choosing a
-  folder. Hidden files and directories are skipped; files are read in a
-  deterministic order.
-- **Preview** unique repositories, GitHub links, source files and import
-  warnings before any request is made.
+- **Import** by selecting several `.md` files at once or dragging them in.
+  Files are imported immediately; anything that is not `.md` is skipped with a
+  warning.
+- **Files** lists every imported file. Remove one with its button, or select
+  several and remove them together, before any request is made.
 - **Scan** with an optional GitHub token. Repositories are checked in batches
   (default 8 per request, 1–50 adjustable); see [How scanning works](#how-scanning-works).
 - **Monitor** progress, retries and rate limits. **Cancel** keeps every

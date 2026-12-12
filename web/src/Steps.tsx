@@ -2,7 +2,6 @@ import {
   CircleStop,
   Download,
   FileText,
-  FolderOpen,
   KeyRound,
   Play,
   RotateCcw,
@@ -33,20 +32,15 @@ import {
   duration,
   rate,
   quota,
-  type Pick,
   type Preview,
 } from "./model.ts";
 import type { LogEvent, Scan } from "./useScan.ts";
 import { RepoTable } from "./Table.tsx";
 import { Button, Card, Input, Note, Tile, facets, toneOf } from "./ui.tsx";
 
-const MARKDOWN_ACCEPT = ".md,.markdown,text/markdown";
-/** Scans at least this large ask for confirmation before cancelling. */
+const MARKDOWN_ACCEPT = ".md";
 const clock = new Intl.DateTimeFormat(undefined, { timeStyle: "medium" });
-const fileList = new Intl.ListFormat(undefined, {
-  style: "narrow",
-  type: "unit",
-});
+/** Scans at least this large ask for confirmation before cancelling. */
 const LARGE_SCAN = 100;
 const GROUP_LABEL: Record<ErrorGroup, string> = {
   "not-found": "Not found or private",
@@ -64,51 +58,30 @@ const GROUP_ORDER: readonly ErrorGroup[] = [
 ];
 
 /** Import: files, drag and drop, folder picker with a graceful fallback. */
+/**
+ * Select Markdown files. Choosing files imports them immediately: there is no
+ * separate upload step, and anything that is not `.md` is ignored with a note.
+ */
 export function ImportStep({
   onFiles,
-  onFolder,
   disabled,
 }: {
   onFiles: (files: readonly File[]) => void;
-  onFolder: (pick: Pick) => void;
   disabled: boolean;
 }) {
   const input = useRef<HTMLInputElement>(null);
-  const [mode, setMode] = useState<"files" | "folder">("files");
   const [drag, setDrag] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const pick = (event: TargetedEvent<HTMLInputElement>): void => {
     const chosen = [...(event.currentTarget.files ?? [])];
+    // Clearing the value lets the same file be selected again later.
     event.currentTarget.value = "";
     if (chosen.length) onFiles(chosen);
-  };
-  const browse = (next: "files" | "folder"): void => {
-    setMode(next);
-    // webkitdirectory must be set before the click to apply to the picker.
-    requestAnimationFrame(() => input.current?.click());
   };
   const drop = (event: TargetedDragEvent<HTMLDivElement>): void => {
     event.preventDefault();
     setDrag(false);
     const chosen = [...(event.dataTransfer?.files ?? [])];
     if (chosen.length) onFiles(chosen);
-    else
-      setError(
-        "Browsers cannot drop a folder. Use “Choose folder” for a directory.",
-      );
-  };
-  const chooseFolder = async (): Promise<void> => {
-    setError(null);
-    const picker = window.showDirectoryPicker;
-    if (!picker) {
-      browse("folder");
-      return;
-    }
-    try {
-      onFolder({ kind: "directory", dir: await picker({ mode: "read" }) });
-    } catch {
-      setError("Folder could not be read. Choose files instead.");
-    }
   };
 
   return (
@@ -124,52 +97,38 @@ export function ImportStep({
         data-drag={drag}
       >
         <Upload size={18} aria-hidden="true" className="opacity-55" />
-        <p className="text-[var(--t-ui)] font-medium">
-          Drop Markdown files here
+        <p className="text-[var(--t-ui)] font-medium">Drop .md files here</p>
+        <Button
+          disabled={disabled}
+          className="justify-center"
+          onClick={() => input.current?.click()}
+        >
+          <FileText size={14} aria-hidden="true" />
+          Select files
+        </Button>
+        <p className="hint">
+          Select several at once with Ctrl, Cmd or Shift. Only .md files are
+          imported.
         </p>
-        <div className="flex w-full max-w-xs flex-wrap justify-center gap-2 sm:w-auto">
-          <Button
-            disabled={disabled}
-            className="flex-1 justify-center"
-            onClick={() => browse("files")}
-          >
-            <FileText size={14} aria-hidden="true" />
-            Choose files
-          </Button>
-          <Button
-            disabled={disabled}
-            className="flex-1 justify-center"
-            onClick={() => void chooseFolder()}
-          >
-            <FolderOpen size={14} aria-hidden="true" />
-            Choose folder
-          </Button>
-        </div>
       </div>
       <input
         ref={input}
         type="file"
         multiple
+        accept={MARKDOWN_ACCEPT}
         className="sr-only"
-        aria-label={
-          mode === "folder"
-            ? "Choose a folder of Markdown files"
-            : "Choose Markdown files"
-        }
-        accept={mode === "folder" ? undefined : MARKDOWN_ACCEPT}
-        {...(mode === "folder" ? { webkitdirectory: "", directory: "" } : null)}
+        aria-label="Select Markdown files"
+        disabled={disabled}
         onChange={pick}
       />
-      {error ? (
-        <div className="mt-2">
-          <Note tone="error">{error}</Note>
-        </div>
-      ) : null}
     </Card>
   );
 }
 
-/** Preview: exactly what will be checked, before a single request is made. */
+/**
+ * Preview: the files that will be checked. Each file can be removed on its own,
+ * or several can be selected and removed together, before any request is made.
+ */
 export function PreviewStep({
   preview,
   onClear,
@@ -178,16 +137,35 @@ export function PreviewStep({
 }: {
   preview: Preview;
   onClear: () => void;
-  onRemove: (source: string) => void;
+  onRemove: (sources: readonly string[]) => void;
   disabled: boolean;
 }) {
   const { docs, repos, problems, matched } = preview;
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  // Only files that are still loaded can be selected, so a removed file cannot
+  // be removed twice.
+  const selected = docs
+    .filter((doc) => picked.has(doc.source))
+    .map((doc) => doc.source);
   const bytes = docs.reduce((sum, doc) => sum + doc.bytes, 0);
   const large = docs.length > LARGE_IMPORT.files || bytes > LARGE_IMPORT.bytes;
+
+  const toggle = (source: string): void =>
+    setPicked((previous) => {
+      const next = new Set(previous);
+      if (next.has(source)) next.delete(source);
+      else next.add(source);
+      return next;
+    });
+  const removeSelected = (): void => {
+    onRemove(selected);
+    setPicked(new Set());
+  };
+
   return (
     <Card
       step="02"
-      title="Preview"
+      title="Files"
       aside={
         docs.length ? (
           <Button
@@ -204,25 +182,28 @@ export function PreviewStep({
     >
       {docs.length === 0 ? (
         <p className="hint">
-          No Markdown loaded. A repository is only recognised where a full{" "}
-          <span className="mono">https://github.com/owner/repo</span> URL
-          appears; bare <span className="mono">owner/repo</span> text is never
-          resolved.
+          No files yet. Repositories are read only from full{" "}
+          <span className="mono">https://github.com/owner/repo</span> links.
         </p>
       ) : (
         <div className="space-y-2.5">
-          <p className="t-meta">
-            <span className="mono">{docs.length}</span> files ·{" "}
-            <span className="mono">{bytesLabel(bytes)}</span> ·{" "}
-            <span className="mono">{repos.length}</span> unique repositories ·{" "}
-            <span className="mono">{matched}</span> files matched
-            {problems.length ? (
-              <span style={{ color: "var(--warn)" }}>
-                {" "}
-                · {problems.length} warning(s)
-              </span>
-            ) : null}
-          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="t-meta mr-auto">
+              <span className="mono">{docs.length}</span> files ·{" "}
+              <span className="mono">{bytesLabel(bytes)}</span> ·{" "}
+              <span className="mono">{repos.length}</span> unique repositories ·{" "}
+              <span className="mono">{matched}</span> files matched
+            </p>
+            <Button
+              size="sm"
+              variant="danger"
+              disabled={disabled || selected.length === 0}
+              onClick={removeSelected}
+            >
+              <Trash2 size={13} aria-hidden="true" />
+              Remove selected ({selected.length})
+            </Button>
+          </div>
           {large ? (
             <Note tone="warn">
               Large import: {docs.length} files, {bytesLabel(bytes)}. The scan
@@ -236,67 +217,51 @@ export function PreviewStep({
           ))}
           {repos.length === 0 ? (
             <Note tone="warn">
-              No GitHub repository URLs found. Supported form:{" "}
-              <span className="mono">https://github.com/owner/repo</span>
-              {docs.length > 1 ? ` across ${docs.length} files.` : "."}
+              No GitHub repository links found in these files. Supported form:{" "}
+              <span className="mono">https://github.com/owner/repo</span>.
             </Note>
-          ) : (
-            <ul className="scroll-list">
-              {repos.map((repo) => (
-                <li key={`${repo.owner}/${repo.repo}`.toLowerCase()}>
-                  <a
-                    className="mono t-meta"
-                    href={`https://github.com/${repo.owner}/${repo.repo}`}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    {repo.owner}/{repo.repo}
-                  </a>
-                  <span className="faint min-w-0 break-words t-micro">
-                    {fileList.format(repo.sources)}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-          <details>
-            <summary className="label cursor-pointer">
-              Files ({docs.length})
-            </summary>
-            <ul className="scroll-list mt-2">
-              {docs.map((doc) => {
-                const links = repos.filter((repo) =>
-                  repo.sources.includes(doc.source),
-                ).length;
-                return (
-                  <li key={doc.source}>
+          ) : null}
+          <ul className="scroll-list" aria-label="Imported files">
+            {docs.map((doc) => {
+              const links = repos.filter((repo) =>
+                repo.sources.includes(doc.source),
+              ).length;
+              return (
+                <li key={doc.source} className="items-center">
+                  <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={picked.has(doc.source)}
+                      disabled={disabled}
+                      onChange={() => toggle(doc.source)}
+                    />
                     <span className="mono t-meta min-w-0 break-all">
                       {doc.source}
                     </span>
-                    <span className="faint t-micro">
-                      {bytesLabel(doc.bytes)} ·{" "}
-                      {links ? (
-                        `${links} repositor${links === 1 ? "y" : "ies"}`
-                      ) : (
-                        <span style={{ color: "var(--warn)" }}>
-                          no repository links
-                        </span>
-                      )}
-                    </span>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={disabled}
-                      aria-label={`Remove ${doc.source}`}
-                      onClick={() => onRemove(doc.source)}
-                    >
-                      <Trash2 size={13} aria-hidden="true" />
-                    </Button>
-                  </li>
-                );
-              })}
-            </ul>
-          </details>
+                  </label>
+                  <span className="faint t-micro">
+                    {bytesLabel(doc.bytes)} ·{" "}
+                    {links ? (
+                      `${links} link${links === 1 ? "" : "s"}`
+                    ) : (
+                      <span style={{ color: "var(--warn)" }}>
+                        no repository links
+                      </span>
+                    )}
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={disabled}
+                    aria-label={`Remove ${doc.source}`}
+                    onClick={() => onRemove([doc.source])}
+                  >
+                    <Trash2 size={13} aria-hidden="true" />
+                  </Button>
+                </li>
+              );
+            })}
+          </ul>
         </div>
       )}
     </Card>

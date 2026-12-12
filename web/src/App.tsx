@@ -1,13 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "preact/hooks";
 import { DEFAULT_BATCH, VERSION } from "../../src/constants.ts";
 import { GitFork, Moon, Sun } from "lucide-preact";
-import {
-  preview,
-  readMarkdown,
-  saveReports,
-  type Imported,
-  type Pick,
-} from "./model.ts";
+import { preview, readMarkdown, saveReports, type Imported } from "./model.ts";
 import { useScan } from "./useScan.ts";
 import { Stepper, type Stage, type StageState } from "./Stepper.tsx";
 import type { RepoRecord } from "../../src/core/types.ts";
@@ -48,8 +42,8 @@ export function App() {
   }, [theme]);
 
   // Re-importing a file that is already loaded would double-count its links.
-  const ingest = useCallback(async (pick: Pick): Promise<void> => {
-    const next = await readMarkdown(pick);
+  const ingest = useCallback(async (files: readonly File[]): Promise<void> => {
+    const next = await readMarkdown(files);
     setImported((previous) => {
       const known = new Set(previous.docs.map((doc) => doc.source));
       const fresh = next.docs.filter((doc) => !known.has(doc.source));
@@ -67,9 +61,10 @@ export function App() {
     });
   }, []);
 
-  const removeDoc = useCallback((source: string): void => {
+  const removeDocs = useCallback((sources: readonly string[]): void => {
+    const gone = new Set(sources);
     setImported((previous) => ({
-      docs: previous.docs.filter((doc) => doc.source !== source),
+      docs: previous.docs.filter((doc) => !gone.has(doc.source)),
       problems: previous.problems,
     }));
   }, []);
@@ -160,13 +155,12 @@ export function App() {
         <div className="grid gap-3 lg:grid-cols-2">
           <ImportStep
             disabled={running}
-            onFiles={(files) => void ingest({ kind: "files", files })}
-            onFolder={(pick) => void ingest(pick)}
+            onFiles={(files) => void ingest(files)}
           />
           <PreviewStep
             preview={model}
             disabled={running}
-            onRemove={removeDoc}
+            onRemove={removeDocs}
             onClear={() => setImported({ docs: [], problems: [] })}
           />
         </div>

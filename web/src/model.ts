@@ -28,89 +28,33 @@ export interface Preview extends Imported {
   readonly matched: number;
 }
 
-/** Structural subset of the File System Access API this app uses. */
-export interface FileNode {
-  readonly kind: "file";
-  readonly name: string;
-  getFile(): Promise<File>;
-}
+const MARKDOWN = /\.md$/i;
 
-export interface DirNode {
-  readonly kind: "directory";
-  readonly name: string;
-  values(): AsyncIterableIterator<FileNode | DirNode>;
-}
-
-export type Pick =
-  | { readonly kind: "files"; readonly files: readonly File[] }
-  | { readonly kind: "directory"; readonly dir: DirNode };
-
-const MARKDOWN = /\.(md|markdown)$/i;
-const SKIP = new Set(["node_modules"]);
-
-const isSkipped = (name: string): boolean =>
-  name.startsWith(".") || SKIP.has(name);
-
-async function walk(
-  dir: DirNode,
-  prefix: string,
-  out: { file: File; path: string }[],
-  problems: string[],
-): Promise<void> {
-  for await (const node of dir.values()) {
-    if (isSkipped(node.name)) continue;
-    const path = `${prefix}${node.name}`;
-    if (node.kind === "directory") await walk(node, `${path}/`, out, problems);
-    else if (!MARKDOWN.test(node.name)) continue;
-    else {
-      try {
-        out.push({ file: await node.getFile(), path });
-      } catch {
-        problems.push(`Cannot read ${path}`);
-      }
-    }
-  }
-}
-
-async function readOne(
-  file: File,
-  path: string,
-  problems: string[],
-): Promise<Doc | null> {
+async function readOne(file: File, problems: string[]): Promise<Doc | null> {
   try {
-    return { source: path, text: await file.text(), bytes: file.size };
+    return { source: file.name, text: await file.text(), bytes: file.size };
   } catch {
-    problems.push(`Cannot read ${path}`);
+    problems.push(`Cannot read ${file.name}`);
     return null;
   }
 }
 
 /**
- * Read every Markdown file in a pick. Files are ordered by relative path so
- * discovery order is deterministic, mirroring the CLI's sorted directory walk.
+ * Read the selected files. Only `.md` files are kept; the rest are counted as
+ * a warning. Documents are ordered by name so the results are deterministic.
  */
-export async function readMarkdown(pick: Pick): Promise<Imported> {
+export async function readMarkdown(files: readonly File[]): Promise<Imported> {
   const problems: string[] = [];
-  const entries: { file: File; path: string }[] = [];
-  if (pick.kind === "files") {
-    const skipped = pick.files.filter(
-      (file) => !MARKDOWN.test(file.name),
-    ).length;
-    if (skipped) problems.push(`Skipped ${skipped} non-Markdown file(s).`);
-    for (const file of pick.files)
-      if (MARKDOWN.test(file.name))
-        entries.push({ file, path: file.webkitRelativePath || file.name });
-  } else {
-    await walk(pick.dir, `${pick.dir.name}/`, entries, problems);
-    if (!entries.length)
-      problems.push(`No Markdown files found in ${pick.dir.name}.`);
-  }
+  const markdown = files.filter((file) => MARKDOWN.test(file.name));
+  const skipped = files.length - markdown.length;
+  if (skipped) problems.push(`Skipped ${skipped} file(s) that are not .md.`);
   const docs = await Promise.all(
-    entries.map((entry) => readOne(entry.file, entry.path, problems)),
+    markdown.map((file) => readOne(file, problems)),
   );
-  docs.sort((a, b) => (a?.source ?? "").localeCompare(b?.source ?? ""));
   return {
-    docs: docs.filter((doc): doc is Doc => doc !== null),
+    docs: docs
+      .filter((doc): doc is Doc => doc !== null)
+      .sort((a, b) => a.source.localeCompare(b.source)),
     problems,
   };
 }
