@@ -1,5 +1,5 @@
 import tailwindcss from "@tailwindcss/vite";
-import react from "@vitejs/plugin-react";
+import preact from "@preact/preset-vite";
 import { defineConfig } from "vite";
 
 /**
@@ -16,7 +16,7 @@ const base = process.env.RFC_WEB_BASE ?? "/";
 export default defineConfig({
   root: "web",
   base,
-  plugins: [react(), tailwindcss()],
+  plugins: [preact(), tailwindcss()],
   build: {
     outDir: "../dist/web",
     emptyOutDir: true,

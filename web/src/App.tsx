@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "preact/hooks";
 import { DEFAULT_WORKERS, VERSION } from "../../src/constants.ts";
-import { GitFork, Moon, Sun } from "lucide-react";
+import { GitFork, Moon, Sun } from "lucide-preact";
 import {
   preview,
   readMarkdown,
@@ -60,23 +60,24 @@ export function App() {
   return (
     <div className="min-h-dvh">
       <header className="bar">
-        <div className="mx-auto flex max-w-[1180px] flex-wrap items-baseline gap-x-3 gap-y-1 px-4 py-3 sm:px-6">
-          <h1 className="text-[15px] font-semibold tracking-tight">
+        <div className="mx-auto flex max-w-[1180px] items-center gap-x-2 px-4 py-2.5 sm:px-6">
+          <h1 className="min-w-0 truncate text-[15px] font-semibold tracking-tight">
             Repo Freshness Checker
           </h1>
-          <span className="mono faint text-[11px]">v{VERSION}</span>
-          <span className="hint hidden md:inline">
+          <span className="mono faint shrink-0 text-[11px]">v{VERSION}</span>
+          <span className="hint ml-1 hidden truncate md:inline">
             last-push freshness for the repositories linked in your Markdown
           </span>
-          <div className="ml-auto flex items-center gap-1">
+          <div className="ml-auto flex shrink-0 items-center gap-1">
             <a
               className="btn btn-ghost btn-sm"
               href="https://github.com/awesome-android-root/repo-freshness-checker"
               target="_blank"
               rel="noreferrer"
+              aria-label="Source on GitHub"
             >
-              <GitFork size={14} aria-hidden="true" />
-              Source
+              <GitFork size={15} aria-hidden="true" />
+              <span className="hidden sm:inline">Source</span>
             </a>
             <Button
               variant="ghost"
@@ -85,11 +86,13 @@ export function App() {
               aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
             >
               {theme === "dark" ? (
-                <Sun size={14} aria-hidden="true" />
+                <Sun size={15} aria-hidden="true" />
               ) : (
-                <Moon size={14} aria-hidden="true" />
+                <Moon size={15} aria-hidden="true" />
               )}
-              {theme === "dark" ? "Light" : "Dark"}
+              <span className="hidden sm:inline">
+                {theme === "dark" ? "Light" : "Dark"}
+              </span>
             </Button>
           </div>
         </div>

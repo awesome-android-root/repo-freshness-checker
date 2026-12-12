@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readdir, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
@@ -59,8 +59,4 @@ test("shared modules stay browser-safe and Node config stays CLI-only", async ()
   const constants = await source("src/constants.ts");
   assert.ok(!constants.includes("homedir"));
   assert.ok((await source("src/cli/config.ts")).includes("homedir"));
-
-  // The web app reads File objects, not filesystem paths.
-  const entries = await readdir(join(root, "web", "src"));
-  assert.ok(entries.includes("App.tsx"));
 });

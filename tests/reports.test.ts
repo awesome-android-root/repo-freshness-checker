@@ -3,11 +3,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { bucketForDays, statusLabel } from "../src/core/classification.ts";
-import {
-  generateHtmlReport,
-  generateMarkdownReport,
-  resolveOutputPaths,
-} from "../src/reports/files.ts";
+import { resolveOutputPaths, writeReports } from "../src/reports/files.ts";
 import { renderMarkdownReport } from "../src/reports/markdown.ts";
 import type { RepoRecord } from "../src/core/types.ts";
 import { tempDir } from "./helpers.ts";
@@ -27,11 +23,14 @@ const record = (
 });
 
 test("Markdown report: buckets, grouping, incomplete accounting", () => {
-  // Freshness boundaries and labels.
-  assert.equal(bucketForDays(365), "active");
-  assert.equal(bucketForDays(366), "aging");
-  assert.equal(bucketForDays(1096), "old");
-  assert.equal(bucketForDays(1826), "stale");
+  // One day is the difference between two published buckets per boundary.
+  for (const [days, bucket] of [
+    [365, "active"],
+    [366, "aging"],
+    [1096, "old"],
+    [1826, "stale"],
+  ] as const)
+    assert.equal(bucketForDays(days), bucket, `${days}d`);
   assert.equal(statusLabel(null, false), "Unknown");
 
   const markdown = renderMarkdownReport(
@@ -48,6 +47,7 @@ test("Markdown report: buckets, grouping, incomplete accounting", () => {
     [{ name: "o/dead", url: "https://github.com/o/dead", error: "Timeout" }],
     { now, cancelled: true, total: 10 },
   );
+  // Order is oldest-first: the staleness ranking is the product, not a view detail.
   const names = [...markdown.matchAll(/^\|\s*\d+\s+\|\s*\[([^\]]+)\]\(/gm)].map(
     (m) => m[1] ?? "",
   );
@@ -71,7 +71,7 @@ test("Markdown report: buckets, grouping, incomplete accounting", () => {
 test("HTML report is self-contained, XSS-safe, and written atomically", async (t) => {
   const directory = await tempDir(t);
   const path = join(directory, "report.html");
-  await generateHtmlReport(
+  await writeReports(
     [record("<img src=x onerror=alert(1)>", 10)],
     [
       {
@@ -80,7 +80,7 @@ test("HTML report is self-contained, XSS-safe, and written atomically", async (t
         error: "<script>alert(1)</script>",
       },
     ],
-    path,
+    [path],
     { now },
   );
   const html = await readFile(path, "utf8");
@@ -100,15 +100,17 @@ test("HTML report is self-contained, XSS-safe, and written atomically", async (t
     (await readdir(directory)).filter((name) => name.includes(".tmp")),
     [],
   );
-  // Markdown generation is atomic too.
-  await generateMarkdownReport(
+  // Both formats are written atomically in one call.
+  await writeReports(
     [record("o/a", 1)],
     [],
-    join(directory, "a.md"),
-    { now },
+    [join(directory, "a.md"), join(directory, "a.html")],
   );
   assert.deepEqual(
-    (await readdir(directory)).filter((name) => name.includes(".tmp")),
+    (await readdir(directory)).filter(
+      (name) =>
+        !name.startsWith("report") && name !== "a.md" && name !== "a.html",
+    ),
     [],
   );
 });

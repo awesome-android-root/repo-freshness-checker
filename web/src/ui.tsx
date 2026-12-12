@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ComponentChildren, ComponentProps } from "preact";
 import { STATUS_BUCKETS } from "../../src/core/classification.ts";
 import type {
   DisplayStatus,
@@ -69,7 +69,7 @@ export function Button({
   variant = "default",
   size = "md",
   ...props
-}: React.ComponentProps<"button"> & {
+}: ComponentProps<"button"> & {
   variant?: "default" | "primary" | "ghost" | "danger";
   size?: "md" | "sm";
 }) {
@@ -82,7 +82,7 @@ export function Button({
   );
 }
 
-export function Input(props: React.ComponentProps<"input">) {
+export function Input(props: ComponentProps<"input">) {
   return <input {...props} className={`field ${props.className ?? ""}`} />;
 }
 
@@ -94,8 +94,8 @@ export function Card({
 }: {
   step?: string;
   title: string;
-  aside?: ReactNode;
-  children: ReactNode;
+  aside?: ComponentChildren;
+  children: ComponentChildren;
 }) {
   return (
     <section className="panel" aria-label={title}>
@@ -142,7 +142,7 @@ export function Note({
   children,
 }: {
   tone?: "info" | "warn" | "error";
-  children: ReactNode;
+  children: ComponentChildren;
 }) {
   const color =
     tone === "error"
@@ -164,7 +164,7 @@ export function Note({
   );
 }
 
-export function Empty({ children }: { children: ReactNode }) {
+export function Empty({ children }: { children: ComponentChildren }) {
   return <p className="empty">{children}</p>;
 }
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { makeGitHubClient } from "../../src/core/github.ts";
 import { processRepos } from "../../src/core/processing.ts";
 import { sleep } from "../../src/core/time.ts";

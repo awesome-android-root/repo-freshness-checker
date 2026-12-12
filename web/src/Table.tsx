@@ -1,5 +1,5 @@
-import { Copy, ExternalLink, Search, X } from "lucide-react";
-import { useState } from "react";
+import { Copy, ExternalLink, Search, X } from "lucide-preact";
+import { useState } from "preact/hooks";
 import {
   ageDays,
   bucket,
@@ -82,10 +82,10 @@ export function RepoTable({
   };
 
   return (
-    <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_auto]">
+    <>
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2 pb-2.5">
-          <div className="relative min-w-[170px] flex-1">
+          <div className="relative w-full min-w-0 sm:w-auto sm:flex-1 sm:min-w-[170px]">
             <Search
               size={13}
               aria-hidden="true"
@@ -97,10 +97,10 @@ export function RepoTable({
               placeholder="Search repository or source file"
               aria-label="Search repositories"
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              onInput={(event) => setQuery(event.currentTarget.value)}
             />
           </div>
-          <div className="segmented" role="group" aria-label="Filter by status">
+          <div className="chips" role="group" aria-label="Filter by status">
             {(
               [
                 ["all", "All", results.length],
@@ -155,10 +155,46 @@ export function RepoTable({
           </Button>
         </div>
 
-        <div
-          className="max-h-[600px] overflow-auto rounded border"
-          style={{ borderColor: "var(--line)" }}
-        >
+        {/* Phones: one card per repository, no horizontal scrolling. */}
+        <ul className="repo-cards">
+          {rows.map((record) => {
+            const fact = factOf(record, now);
+            return (
+              <li key={record.name}>
+                <button
+                  type="button"
+                  className="repo-card"
+                  data-selected={open === record.name}
+                  aria-expanded={open === record.name}
+                  onClick={() =>
+                    setOpen(open === record.name ? null : record.name)
+                  }
+                >
+                  <span className="repo-card-head">
+                    <span className="mono truncate text-[13px]">
+                      {fact.name}
+                    </span>
+                    <Badge status={fact.status} />
+                  </span>
+                  <span className="repo-card-meta mono">
+                    <span>{fact.pushed}</span>
+                    <span>{fact.age}</span>
+                    <span>★ {fact.stars}</span>
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+        {rows.length === 0 ? (
+          <Empty>
+            {results.length === 0
+              ? "No reachable repositories in this run."
+              : "No repositories match the current search and filters."}
+          </Empty>
+        ) : null}
+
+        <div className="repo-table-scroll">
           <table className="data-table">
             <thead>
               <tr>
@@ -266,13 +302,6 @@ export function RepoTable({
               })}
             </tbody>
           </table>
-          {rows.length === 0 ? (
-            <Empty>
-              {results.length === 0
-                ? "No reachable repositories in this run."
-                : "No repositories match the current search and filters."}
-            </Empty>
-          ) : null}
         </div>
 
         <p className="hint mt-1.5" aria-live="polite">
@@ -325,7 +354,7 @@ export function RepoTable({
           </div>
         </aside>
       ) : null}
-    </div>
+    </>
   );
 }
 

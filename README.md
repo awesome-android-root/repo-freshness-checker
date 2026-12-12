@@ -16,7 +16,7 @@ app has no backend at all.
 
 ## Browser app
 
-A static single-page app (React 19 + Vite, built to `dist/web`) that runs
+A static single-page app (Preact 11 + Vite, built to `dist/web`) that runs
 entirely on your device. It reuses the CLI's processing engine, so retries,
 rate-limit coordination, cancellation and report rendering behave identically.
 
@@ -83,7 +83,7 @@ so the app does not attempt to set it (the CLI still does).
 
 ### Token handling
 
-- Held in React state only — never in `localStorage`, IndexedDB, cookies, URLs or
+- Held in Preact component state only — never in `localStorage`, IndexedDB, cookies, URLs or
   query parameters, and never sent to any server other than `api.github.com`.
 - Never logged, never included in reports. An explicit **Clear** button removes
   it, and it is masked by default with an optional reveal toggle.

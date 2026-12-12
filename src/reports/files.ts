@@ -1,11 +1,9 @@
 import { extname } from "node:path";
 import type { ErrorRecord, RepoRecord, ReportFormat } from "../core/types.ts";
 import { writeTextAtomic } from "../storage/storage.ts";
-import { renderHtmlReport } from "./html.ts";
-import { renderMarkdownReport, type ReportOptions } from "./markdown.ts";
-import { renderReports } from "./render.ts";
+import { renderReports, type ReportOptions } from "./render.ts";
 
-export type { ReportOptions } from "./markdown.ts";
+export type { ReportOptions } from "./render.ts";
 export type { RenderedReport } from "./render.ts";
 export { renderReports } from "./render.ts";
 
@@ -30,20 +28,10 @@ export function resolveOutputPaths(
   return FORMAT_EXTENSIONS[format].map((value) => `${base}.${value}`);
 }
 
-/** Render one report for a destination path and write it atomically. */
-async function writeReport(
-  results: readonly RepoRecord[],
-  errors: readonly ErrorRecord[],
-  path: string,
-  options: ReportOptions,
-): Promise<void> {
-  const content = path.endsWith(".html")
-    ? renderHtmlReport(results, errors, options)
-    : renderMarkdownReport(results, errors, options);
-  await writeTextAtomic(path, content, 0o644);
-}
-
-/** Write reports atomically: no partially written files are observable. */
+/**
+ * Write reports atomically: no partially written files are observable. The
+ * extension of each destination path decides its format.
+ */
 export async function writeReports(
   results: readonly RepoRecord[],
   errors: readonly ErrorRecord[],
@@ -51,27 +39,10 @@ export async function writeReports(
   options: ReportOptions = {},
 ): Promise<void> {
   await Promise.all(
-    paths.map((path) => writeReport(results, errors, path, options)),
+    paths.map(async (path) => {
+      const format = path.endsWith(".html") ? "html" : "md";
+      const [report] = renderReports(results, errors, format, options);
+      if (report) await writeTextAtomic(path, report.content, 0o644);
+    }),
   );
-}
-
-/** Convenience wrappers used by tests and the CLI. */
-export async function generateMarkdownReport(
-  results: readonly RepoRecord[],
-  errors: readonly ErrorRecord[],
-  path: string,
-  options: ReportOptions = {},
-): Promise<void> {
-  const [report] = renderReports(results, errors, "md", options);
-  if (report) await writeTextAtomic(path, report.content, 0o644);
-}
-
-export async function generateHtmlReport(
-  results: readonly RepoRecord[],
-  errors: readonly ErrorRecord[],
-  path: string,
-  options: ReportOptions = {},
-): Promise<void> {
-  const [report] = renderReports(results, errors, "html", options);
-  if (report) await writeTextAtomic(path, report.content, 0o644);
 }

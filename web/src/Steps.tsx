@@ -9,8 +9,9 @@ import {
   Trash2,
   TriangleAlert,
   Upload,
-} from "lucide-react";
-import { useRef, useState, type ChangeEvent, type DragEvent } from "react";
+} from "lucide-preact";
+import { useRef, useState } from "preact/hooks";
+import type { TargetedDragEvent, TargetedEvent } from "preact";
 import {
   DEFAULT_WORKERS,
   MAX_WORKERS,
@@ -51,9 +52,9 @@ export function ImportStep({
   const [mode, setMode] = useState<"files" | "folder">("files");
   const [drag, setDrag] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const pick = (event: ChangeEvent<HTMLInputElement>): void => {
-    const chosen = [...(event.target.files ?? [])];
-    event.target.value = "";
+  const pick = (event: TargetedEvent<HTMLInputElement>): void => {
+    const chosen = [...(event.currentTarget.files ?? [])];
+    event.currentTarget.value = "";
     if (chosen.length) onFiles(chosen);
   };
   const browse = (next: "files" | "folder"): void => {
@@ -61,10 +62,10 @@ export function ImportStep({
     // webkitdirectory must be set before the click to apply to the picker.
     requestAnimationFrame(() => input.current?.click());
   };
-  const drop = (event: DragEvent<HTMLDivElement>): void => {
+  const drop = (event: TargetedDragEvent<HTMLDivElement>): void => {
     event.preventDefault();
     setDrag(false);
-    const chosen = [...event.dataTransfer.files];
+    const chosen = [...(event.dataTransfer?.files ?? [])];
     if (chosen.length) onFiles(chosen);
     else
       setError(
@@ -101,12 +102,20 @@ export function ImportStep({
         <p className="text-[var(--t-ui)] font-medium">
           Drop Markdown files here
         </p>
-        <div className="flex flex-wrap justify-center gap-2">
-          <Button disabled={disabled} onClick={() => browse("files")}>
+        <div className="flex w-full max-w-xs flex-wrap justify-center gap-2 sm:w-auto">
+          <Button
+            disabled={disabled}
+            className="flex-1 justify-center"
+            onClick={() => browse("files")}
+          >
             <FileText size={14} aria-hidden="true" />
             Choose files
           </Button>
-          <Button disabled={disabled} onClick={() => void chooseFolder()}>
+          <Button
+            disabled={disabled}
+            className="flex-1 justify-center"
+            onClick={() => void chooseFolder()}
+          >
             <FolderOpen size={14} aria-hidden="true" />
             Choose folder
           </Button>
@@ -253,12 +262,12 @@ export function SetupStep({
           onStart();
         }}
       >
-        <div className="min-w-[260px] flex-1">
+        <div className="w-full min-w-0 sm:flex-1">
           <label className="label" htmlFor="token">
             GitHub token <span className="faint">optional</span>
           </label>
-          <div className="flex gap-2">
-            <div className="relative flex-1">
+          <div className="flex flex-wrap gap-2 sm:flex-nowrap">
+            <div className="relative min-w-0 flex-1">
               <KeyRound
                 size={13}
                 aria-hidden="true"
@@ -269,23 +278,25 @@ export function SetupStep({
                 type="password"
                 className="mono pl-8"
                 autoComplete="off"
-                spellCheck={false}
+                spellcheck={false}
                 placeholder="ghp_… (public repos need no scopes)"
                 value={token}
-                onChange={(event) => onToken(event.target.value)}
+                onInput={(event) => onToken(event.currentTarget.value)}
               />
             </div>
-            <Button disabled={!token.trim() || checking} onClick={onCheck}>
-              {checking ? "Checking…" : "Validate"}
-            </Button>
-            <Button
-              variant="ghost"
-              disabled={!token && !tokenStatus}
-              onClick={onClearToken}
-              aria-label="Clear token"
-            >
-              <Trash2 size={14} aria-hidden="true" />
-            </Button>
+            <div className="flex gap-2">
+              <Button disabled={!token.trim() || checking} onClick={onCheck}>
+                {checking ? "Checking…" : "Validate"}
+              </Button>
+              <Button
+                variant="ghost"
+                disabled={!token && !tokenStatus}
+                onClick={onClearToken}
+                aria-label="Clear token"
+              >
+                <Trash2 size={14} aria-hidden="true" />
+              </Button>
+            </div>
           </div>
           <p className="hint mt-1">
             Memory only — never stored, logged, or written to reports.
@@ -307,7 +318,7 @@ export function SetupStep({
           ) : null}
         </div>
 
-        <div>
+        <div className="w-full sm:w-auto">
           <label className="label" htmlFor="workers">
             Workers
           </label>
@@ -317,16 +328,28 @@ export function SetupStep({
             min={MIN_WORKERS}
             max={MAX_WORKERS}
             value={workers}
-            className="mono w-20"
-            onChange={(event) => {
-              const next = Number(event.target.value);
+            className="mono w-full sm:field-auto"
+            onInput={(event) => {
+              // An empty field is a transient state while retyping: keep the
+              // last valid value instead of clamping "" to the minimum.
+              const raw = event.currentTarget.value;
+              if (raw === "") return;
+              const next = Number(raw);
               if (Number.isInteger(next))
                 onWorkers(Math.min(MAX_WORKERS, Math.max(MIN_WORKERS, next)));
+            }}
+            onBlur={(event) => {
+              event.currentTarget.value = String(workers);
             }}
           />
         </div>
 
-        <Button variant="primary" type="submit" disabled={count === 0}>
+        <Button
+          variant="primary"
+          type="submit"
+          disabled={count === 0}
+          className="w-full sm:w-auto"
+        >
           <Play size={14} aria-hidden="true" />
           Scan {count} repositor{count === 1 ? "y" : "ies"}
         </Button>
@@ -521,7 +544,7 @@ export function ResultsStep({
         step="04"
         title="Results"
         aside={
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex w-full flex-wrap gap-1.5 sm:w-auto">
             {(
               [
                 ["md", "Markdown"],
@@ -612,7 +635,7 @@ export function ResultsStep({
       </div>
 
       {errors.length ? (
-        <Card step="04" title={`Unreachable (${errors.length})`}>
+        <Card title={`Unreachable (${errors.length})`}>
           <ul className="scroll-list">
             {errors.map((error) => (
               <li key={error.name}>

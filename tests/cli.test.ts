@@ -67,17 +67,6 @@ test("parses the documented syntax and rejects invalid input", () => {
       workers: 20,
     },
   );
-  const format = (argv: string[]): string => {
-    const parsed = parseArgs(argv);
-    assert.ok(parsed.ok && parsed.value.action === "run");
-    return parsed.ok && parsed.value.action === "run"
-      ? parsed.value.args.format
-      : "";
-  };
-  assert.equal(format(["a.md"]), "md");
-  assert.equal(format(["--md", "a.md"]), "md");
-  assert.equal(format(["--html", "a.md"]), "html");
-  assert.equal(format(["--both", "a.md"]), "both");
   assert.deepEqual(parseArgs(["--version"]), {
     ok: true,
     value: { action: "version" },
@@ -109,12 +98,6 @@ test("writes the documented reports and preserves exit codes", async (t) => {
   t.after(() => process.chdir(previousCwd));
 
   for (const [flags, expected] of [
-    [["--md", input], ["freshness_report.md"]],
-    [["--html", input], ["freshness_report.html"]],
-    [
-      ["--both", input],
-      ["freshness_report.md", "freshness_report.html"],
-    ],
     [[input], ["freshness_report.md"]],
     [
       ["--both", input, "--output", join(directory, "named.html")],

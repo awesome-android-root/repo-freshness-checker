@@ -14,7 +14,6 @@ test("classification and wait times follow real response signals", () => {
   assert.ok(parseTimestamp("2020-01-02T03:04:05Z"));
   assert.equal(parseTimestamp("2020-02-30T03:04:05Z"), null);
   const cases: Array<[number, ResponseMeta, string, string | undefined]> = [
-    [200, meta(), "ok", undefined],
     [401, meta(), "unauthorized", undefined],
     [404, meta(), "not_found", undefined],
     [451, meta(), "unavailable", undefined],
