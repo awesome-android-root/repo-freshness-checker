@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test } from "bun:test";
 import { processRepos } from "../src/core/processing.ts";
 import type { ProcessResult, RepoInfo } from "../src/core/types.ts";
 import { fakeClient, meta, okRepo, processOptions } from "./helpers.ts";
@@ -22,84 +22,120 @@ const limited = (): RepoInfo => ({
   meta: meta(),
 });
 
-test("every repository gets exactly one outcome", async () => {
-  const attempts = new Map<string, number>();
-  let active = 0;
-  let maximum = 0;
+test("one request per batch, every repository exactly one outcome", async () => {
+  const batchSizes: number[] = [];
   const progress: number[] = [];
   const client = fakeClient({
-    fetchRepo: async (_owner, repo) => {
-      active += 1;
-      maximum = Math.max(maximum, active);
-      try {
-        const n = (attempts.get(repo) ?? 0) + 1;
-        attempts.set(repo, n);
-        if (repo === "r0") throw new Error("kaboom");
-        if (repo === "r1" && n < 3) return limited(); // retried, then succeeds
-        if (repo === "r2") return limited(); // never succeeds
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        return okRepo();
-      } finally {
-        active -= 1;
+    fetchBatch: async (batch) => {
+      // Capture the call index before awaiting: batches run concurrently.
+      const call = batchSizes.push(batch.length);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      // The very first request fails as a whole (network-level), and is
+      // retried as a whole. Per-repository failures are separate below.
+      if (call === 1) {
+        const failure: RepoInfo = {
+          ok: false,
+          error: "Timeout",
+          meta: meta(),
+          retry: { kind: "transient" },
+        };
+        return { infos: batch.map(() => failure), meta: meta() };
       }
+      return {
+        infos: batch.map((pair): RepoInfo => {
+          if (pair.repo === "r2") return limited(); // never succeeds
+          return okRepo();
+        }),
+        meta: meta(),
+      };
     },
   });
   const outcome = await processRepos(
     repos,
     processOptions({
       client,
-      maxWorkers: 4,
+      batchSize: 7,
       onProgress: (info) => progress.push(info.cur),
     }),
   );
-  assert.equal(outcome.results.length, 18);
-  assert.equal(outcome.errors.length, 2);
+
+  // 20 repositories at 7 per request: 3 requests, plus one retry of the first.
+  // Batches run concurrently, so compare the multiset of sizes.
+  assert.deepEqual(
+    [...batchSizes].sort((a, b) => a - b),
+    [6, 7, 7, 7],
+  );
+  assert.equal(outcome.results.length, 19);
+  assert.equal(outcome.errors.length, 1);
   assert.equal(outcome.unprocessed, 0);
   lossless(outcome, 20);
-  assert.ok(maximum <= 4);
+  assert.match(outcome.errors[0]?.error ?? "", /retries exhausted/);
+  // Progress is monotonic and ends at the total, however it was batched.
   assert.deepEqual(
     progress,
-    Array.from({ length: 20 }, (_, i) => i + 1),
+    [...progress].sort((a, b) => a - b),
   );
-  assert.match(outcome.errors[0]?.error ?? "", /Worker error: kaboom/);
-  assert.match(outcome.errors[1]?.error ?? "", /retries exhausted/);
+  assert.equal(progress.at(-1), 20);
   // Deterministic ordering by discovery.
   assert.deepEqual(
     outcome.results.map((record) => record.name),
     repos
-      .filter((pair) => pair.repo !== "r0" && pair.repo !== "r2")
+      .filter((pair) => pair.repo !== "r2")
       .map((pair) => `${pair.owner}/${pair.repo}`),
   );
 });
 
-test("cancellation preserves completed work and empty input is valid", async () => {
-  const controller = new AbortController();
-  let calls = 0;
+test("a throwing batch is reported, not fatal", async () => {
   const client = fakeClient({
-    fetchRepo: async () => {
-      calls += 1;
-      if (calls === 3) controller.abort();
-      return okRepo();
+    fetchBatch: async (batch) => {
+      if (batch[0]?.repo === "r0") throw new Error("kaboom");
+      return { infos: batch.map(() => okRepo()), meta: meta() };
     },
   });
   const outcome = await processRepos(
     repos,
-    processOptions({ client, maxWorkers: 4, signal: controller.signal }),
+    processOptions({ client, batchSize: 5, maxRetries: 0 }),
+  );
+  assert.equal(outcome.results.length, 15);
+  assert.equal(outcome.errors.length, 5);
+  lossless(outcome, 20);
+  assert.ok(
+    outcome.errors.every((error) => /Worker error: kaboom/.test(error.error)),
+  );
+});
+
+test("cancellation preserves completed batches and empty input is valid", async () => {
+  const controller = new AbortController();
+  let calls = 0;
+  const client = fakeClient({
+    fetchBatch: async (batch) => {
+      calls += 1;
+      if (calls === 3) controller.abort();
+      return { infos: batch.map(() => okRepo()), meta: meta() };
+    },
+  });
+  const outcome = await processRepos(
+    repos,
+    processOptions({ client, batchSize: 4, signal: controller.signal }),
   );
   assert.equal(outcome.cancelled, true);
-  assert.ok(outcome.results.length > 0 && outcome.unprocessed > 0);
+  // Batches already in flight when the scan was cancelled still count; the
+  // rest were never requested. The exact split depends on scheduling.
+  assert.ok(outcome.results.length >= 4 && outcome.results.length % 4 === 0);
+  assert.ok(outcome.unprocessed > 0);
   lossless(outcome, repos.length);
+
   // A request aborted mid-flight reported as a failure is not an unreachable
   // repository: it was never checked, so it must stay unprocessed.
   const aborting = new AbortController();
   const abortClient = fakeClient({
-    fetchRepo: async () => {
+    fetchBatch: async () => {
       aborting.abort();
       return {
-        ok: false,
-        error: "Cancelled",
+        infos: [
+          { ok: false, error: "Cancelled", meta: meta(), retry: undefined },
+        ],
         meta: meta(),
-        retry: undefined,
       };
     },
   });
@@ -107,7 +143,7 @@ test("cancellation preserves completed work and empty input is valid", async () 
     repos,
     processOptions({
       client: abortClient,
-      maxWorkers: 4,
+      batchSize: 4,
       signal: aborting.signal,
     }),
   );
@@ -116,6 +152,7 @@ test("cancellation preserves completed work and empty input is valid", async () 
   assert.equal(aborted.results.length, 0);
   assert.equal(aborted.unprocessed, repos.length);
   lossless(aborted, repos.length);
+
   assert.deepEqual(await processRepos([], processOptions({ client })), {
     results: [],
     errors: [],

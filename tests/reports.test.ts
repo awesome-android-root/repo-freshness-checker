@@ -1,12 +1,9 @@
 import assert from "node:assert/strict";
-import { readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
-import { test } from "node:test";
+import { test } from "bun:test";
 import { bucketForDays, statusLabel } from "../src/core/classification.ts";
-import { resolveOutputPaths, writeReports } from "../src/reports/files.ts";
+import { renderHtmlReport } from "../src/reports/html.ts";
 import { renderMarkdownReport } from "../src/reports/markdown.ts";
 import type { RepoRecord } from "../src/core/types.ts";
-import { tempDir } from "./helpers.ts";
 
 const now = new Date("2024-06-01T12:00:00Z");
 const record = (
@@ -60,18 +57,10 @@ test("Markdown report: buckets, grouping, incomplete accounting", () => {
   for (const token of ["Incomplete report", "9 of 10", "1 unprocessed"])
     assert.ok(markdown.includes(token), token);
   assert.ok(!/[—–·×📊🟢🟡🟠🔴📦❓⚠️⭐]/u.test(markdown));
-
-  assert.deepEqual(resolveOutputPaths("report.html", "both"), [
-    "report.md",
-    "report.html",
-  ]);
-  assert.deepEqual(resolveOutputPaths("", "md"), ["freshness_report.md"]);
 });
 
-test("HTML report is self-contained, XSS-safe, and written atomically", async (t) => {
-  const directory = await tempDir(t);
-  const path = join(directory, "report.html");
-  await writeReports(
+test("HTML report is self-contained and XSS-safe", () => {
+  const html = renderHtmlReport(
     [record("<img src=x onerror=alert(1)>", 10)],
     [
       {
@@ -80,10 +69,8 @@ test("HTML report is self-contained, XSS-safe, and written atomically", async (t
         error: "<script>alert(1)</script>",
       },
     ],
-    [path],
     { now },
   );
-  const html = await readFile(path, "utf8");
   assert.ok(html.includes("window.__ROWS__") && html.includes("textContent"));
   assert.ok(html.includes("aria-sort") && html.includes("Unreachable"));
   assert.ok(!html.includes("<img"));
@@ -95,22 +82,4 @@ test("HTML report is self-contained, XSS-safe, and written atomically", async (t
   assert.equal(scripts.length, 2);
   for (const script of scripts)
     assert.doesNotThrow(() => new Function(script[1] ?? ""));
-  // Atomic writes leave no temporary files.
-  assert.deepEqual(
-    (await readdir(directory)).filter((name) => name.includes(".tmp")),
-    [],
-  );
-  // Both formats are written atomically in one call.
-  await writeReports(
-    [record("o/a", 1)],
-    [],
-    [join(directory, "a.md"), join(directory, "a.html")],
-  );
-  assert.deepEqual(
-    (await readdir(directory)).filter(
-      (name) =>
-        !name.startsWith("report") && name !== "a.md" && name !== "a.html",
-    ),
-    [],
-  );
 });

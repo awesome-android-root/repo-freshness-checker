@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "preact/hooks";
-import { DEFAULT_WORKERS, VERSION } from "../../src/constants.ts";
+import { DEFAULT_BATCH, VERSION } from "../../src/constants.ts";
 import { GitFork, Moon, Sun } from "lucide-preact";
 import {
   preview,
@@ -31,7 +31,7 @@ export function App() {
     problems: [],
   });
   const [token, setToken] = useState("");
-  const [workers, setWorkers] = useState(DEFAULT_WORKERS);
+  const [batchSize, setBatchSize] = useState(DEFAULT_BATCH);
   const scan = useScan();
 
   const model = useMemo(() => preview(imported), [imported]);
@@ -127,9 +127,9 @@ export function App() {
               setToken("");
               scan.clearToken();
             }}
-            workers={workers}
-            onWorkers={setWorkers}
-            onStart={() => void scan.start(model.repos, token, workers)}
+            batchSize={batchSize}
+            onBatchSize={setBatchSize}
+            onStart={() => void scan.start(model.repos, token, batchSize)}
           />
         ) : null}
 

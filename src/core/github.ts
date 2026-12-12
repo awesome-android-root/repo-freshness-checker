@@ -1,55 +1,42 @@
 import {
   API_BASE,
   API_VERSION,
+  GRAPHQL_BASE,
   REQUEST_TIMEOUT_MS,
   SECONDARY_MIN_WAIT_SECONDS,
   TOKEN_TIMEOUT_MS,
-  VERSION,
 } from "../constants.ts";
 import { errorMessage } from "./errors.ts";
 import { sleep as defaultSleep, type Sleep } from "./time.ts";
 import type {
+  BatchResult,
+  GitHubClient,
   RateLimitKind,
   RepoFailure,
   RepoInfo,
-  RepoSuccess,
+  RepoQuery,
   ResponseMeta,
   RetryPolicy,
   TokenInfo,
 } from "./types.ts";
 
-export interface GitHubClient {
-  readonly checkToken: (
-    token: string,
-    signal?: AbortSignal | null,
-  ) => Promise<TokenInfo>;
-  readonly fetchRepo: (
-    owner: string,
-    repo: string,
-    signal?: AbortSignal | null,
-  ) => Promise<RepoInfo>;
-}
-
 interface FetchInit {
+  method: string;
   headers: Array<[string, string]>;
+  body: string | null;
   signal: AbortSignal;
 }
 
-/**
- * Browsers forbid a script from setting `User-Agent`, so the header is only
- * added where the runtime controls it. Detection is done without touching the
- * filesystem or any Node-only API so this module stays browser-safe.
- */
-const HAS_CONTROLLED_USER_AGENT: boolean =
-  typeof navigator === "undefined" || navigator.userAgent === undefined;
-
-function requestHeaders(token: string): Array<[string, string]> {
+function requestHeaders(
+  token: string,
+  graphql: boolean,
+): Array<[string, string]> {
   const headers: Array<[string, string]> = [
-    ["Accept", "application/vnd.github+json"],
-    ["X-GitHub-Api-Version", API_VERSION],
+    ["Accept", graphql ? "application/json" : "application/vnd.github+json"],
   ];
-  if (HAS_CONTROLLED_USER_AGENT)
-    headers.push(["User-Agent", `RepoFreshnessChecker/${VERSION}`]);
+  // GraphQL ignores the REST version header and carries its own schema.
+  if (!graphql) headers.push(["X-GitHub-Api-Version", API_VERSION]);
+  if (graphql) headers.push(["Content-Type", "application/json"]);
   if (token) headers.push(["Authorization", `Bearer ${token}`]);
   return headers;
 }
@@ -88,10 +75,15 @@ interface LoginBody {
   login: string;
 }
 
-interface RepoPayload {
-  pushed_at: string | null;
-  archived: boolean;
-  stargazers_count: number;
+interface GraphQLIssue {
+  message: string;
+  type: string | null;
+  path: string[] | null;
+}
+
+interface GraphQLPayload {
+  data: Record<string, unknown> | null;
+  errors: GraphQLIssue[] | null;
 }
 
 const emptyMeta: ResponseMeta = {
@@ -115,16 +107,22 @@ function repoFailure(
   return { ok: false, error, meta, retry };
 }
 
-async function request( // scriptc-allow SC6107 (fetch() response objects are runtime class instances)
+async function request(
   url: string,
   token: string,
   timeoutMs: number,
   externalSignal?: AbortSignal | null,
+  body: string | null = null,
 ): Promise<HttpResponse> {
   const signal = externalSignal
     ? AbortSignal.any([externalSignal, AbortSignal.timeout(timeoutMs)])
     : AbortSignal.timeout(timeoutMs);
-  const init: FetchInit = { headers: requestHeaders(token), signal };
+  const init: FetchInit = {
+    method: body === null ? "GET" : "POST",
+    headers: requestHeaders(token, body !== null),
+    body,
+    signal,
+  };
   const response = await fetch(url, init);
   return {
     status: response.status,
@@ -306,6 +304,12 @@ const outcomeFor = (kind: FailureStatus, status: number): string =>
 const retryFor = (kind: FailureStatus): RetryPolicy | undefined =>
   OUTCOMES[kind].retry;
 
+interface RepoPayload {
+  pushed_at: string | null;
+  archived: boolean;
+  stargazers_count: number;
+}
+
 /** Validate the three fields the tool actually reads, then map them. */
 function readRepo(text: string, meta: ResponseMeta): RepoInfo {
   let data: RepoPayload;
@@ -320,14 +324,102 @@ function readRepo(text: string, meta: ResponseMeta): RepoInfo {
     typeof data.stargazers_count === "number" &&
     Number.isFinite(data.stargazers_count);
   if (!shaped) return repoFailure("Malformed API response", meta);
-  const success: RepoSuccess = {
+  return {
     ok: true,
     pushedAt: parseTimestamp(data.pushed_at),
     archived: data.archived,
     stars: Math.trunc(data.stargazers_count),
     meta,
   };
-  return success;
+}
+
+/** One alias as GraphQL returns it, already validated. */
+interface RepoNode {
+  pushedAt: string | null;
+  stargazerCount: number;
+  isArchived: boolean;
+}
+
+/** GraphQL aliases are `r0`, `r1`, ... in request order. */
+const ALIAS = /^r(\d+)$/;
+
+function readNode(value: unknown): RepoNode | null {
+  if (typeof value !== "object" || value === null) return null;
+  const node = value as RepoNode;
+  const pushedAt = node.pushedAt;
+  const stars = node.stargazerCount;
+  const shaped =
+    (pushedAt === null || typeof pushedAt === "string") &&
+    typeof stars === "number" &&
+    Number.isFinite(stars) &&
+    typeof node.isArchived === "boolean";
+  return shaped ? node : null;
+}
+
+/**
+ * Turn one GraphQL response into per-repository outcomes in request order.
+ *
+ * `data` is only trusted for the alias keys; every value is revalidated. An
+ * alias that is `null`, missing, or shaped unexpectedly becomes an error entry
+ * rather than shifting the alignment of the batch.
+ */
+function readBatch(
+  text: string,
+  expected: number,
+  meta: ResponseMeta,
+): RepoInfo[] {
+  const malformed = repoFailure("Malformed API response", meta);
+  const infos: RepoInfo[] = Array.from({ length: expected }, () => malformed);
+
+  let payload: GraphQLPayload;
+  try {
+    payload = JSON.parse(text) as GraphQLPayload;
+  } catch {
+    return infos;
+  }
+  const data = payload.data;
+  if (typeof data !== "object" || data === null) return infos;
+
+  // Per-alias NOT_FOUND errors name the alias in `path`, so each gets the real
+  // reason ("not found") instead of a generic failure.
+  const messages: string[] = [];
+  for (const error of payload.errors ?? []) {
+    const alias = Array.isArray(error.path) ? error.path[0] : undefined;
+    if (typeof alias !== "string") continue;
+    const index = Number(ALIAS.exec(alias)?.[1]);
+    if (!Number.isInteger(index) || index < 0 || index >= expected) continue;
+    messages[index] =
+      error.type === "NOT_FOUND"
+        ? "Not found (deleted / private)"
+        : (error.message ?? "GraphQL error");
+  }
+
+  for (const [key, value] of Object.entries(data)) {
+    const index = Number(ALIAS.exec(key)?.[1]);
+    if (!Number.isInteger(index) || index < 0 || index >= expected) continue;
+    const node = readNode(value);
+    if (node === null) {
+      infos[index] = repoFailure(
+        messages[index] ?? "Malformed API response",
+        meta,
+      );
+      continue;
+    }
+    infos[index] = {
+      ok: true,
+      pushedAt: parseTimestamp(node.pushedAt),
+      archived: node.isArchived,
+      stars: Math.trunc(node.stargazerCount),
+      meta,
+    };
+  }
+  // An alias with an error but no node value still reports its real reason.
+  for (let index = 0; index < expected; index += 1) {
+    const message = messages[index];
+    if (message !== undefined && infos[index] === malformed)
+      infos[index] = repoFailure(message, meta);
+  }
+  return infos;
 }
 
 export function makeGitHubClient(authToken: string): GitHubClient {
@@ -386,16 +478,79 @@ export function makeGitHubClient(authToken: string): GitHubClient {
       : failure(`GitHub returned HTTP ${response.status}`, "error", quota);
   }
 
-  /** Fetch repository metadata fresh from the API (nothing is cached). */
-  async function fetchRepo(
-    owner: string,
-    repo: string,
+  /**
+   * Check many repositories in one GraphQL round trip (nothing is cached).
+   *
+   * Each repository becomes an alias, so the response stays in request order.
+   * A repository that does not exist arrives as a NOT_FOUND error entry inside
+   * an otherwise successful response; that is a per-repository error, not a
+   * failed batch. Only a failed request (network, HTTP status, bad body) makes
+   * the whole batch fail, and then every entry shares the same reason.
+   */
+  async function fetchBatch(
+    repos: readonly RepoQuery[],
+    signal?: AbortSignal | null,
+  ): Promise<BatchResult> {
+    // GraphQL has no anonymous tier, so without a token each repository is a
+    // REST request. The caller sends one repository per batch in that case,
+    // which keeps retry and rate-limit handling per repository.
+    if (authToken === "") {
+      const infos = await Promise.all(
+        repos.map((pair) => fetchRepoRest(pair, signal)),
+      );
+      return { infos, meta: infos[0]?.meta ?? emptyMeta };
+    }
+    const fields = repos.map(
+      (pair, index) =>
+        `r${index}: repository(owner: ${JSON.stringify(pair.owner)}, name: ${JSON.stringify(pair.repo)}) { pushedAt stargazerCount isArchived }`,
+    );
+    const body = JSON.stringify({
+      query: `query { ${fields.join(" ")} }`,
+    });
+
+    let response: HttpResponse;
+    try {
+      response = await request(
+        GRAPHQL_BASE,
+        authToken,
+        REQUEST_TIMEOUT_MS,
+        signal,
+        body,
+      );
+    } catch (error) {
+      const cancelled =
+        signal !== null && signal !== undefined && signal.aborted;
+      const failureInfo = repoFailure(
+        cancelled
+          ? "Cancelled"
+          : isTimeout(error)
+            ? "Timeout"
+            : "Connection error",
+        emptyMeta,
+        cancelled ? undefined : { kind: "transient" },
+      );
+      return { infos: repos.map(() => failureInfo), meta: emptyMeta };
+    }
+
+    const { status, meta, text } = response;
+    const kind = classifyStatus(status, meta, parseMessage(text));
+    if (kind !== "ok") {
+      const retry: RetryPolicy | undefined = retryFor(kind);
+      const failureInfo = repoFailure(outcomeFor(kind, status), meta, retry);
+      return { infos: repos.map(() => failureInfo), meta };
+    }
+    return { infos: readBatch(text, repos.length, meta), meta };
+  }
+
+  /** Anonymous path: one REST request for one repository, nothing cached. */
+  async function fetchRepoRest(
+    pair: RepoQuery,
     signal?: AbortSignal | null,
   ): Promise<RepoInfo> {
     let response: HttpResponse;
     try {
       response = await request(
-        `${API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
+        `${API_BASE}/repos/${encodeURIComponent(pair.owner)}/${encodeURIComponent(pair.repo)}`,
         authToken,
         REQUEST_TIMEOUT_MS,
         signal,
@@ -416,10 +571,10 @@ export function makeGitHubClient(authToken: string): GitHubClient {
     const { status, meta, text } = response;
     const kind = classifyStatus(status, meta, parseMessage(text));
     if (kind === "ok") return readRepo(text, meta);
-    const retry: RetryPolicy | undefined = retryFor(kind);
-    return repoFailure(outcomeFor(kind, status), meta, retry);
+    return repoFailure(outcomeFor(kind, status), meta, retryFor(kind));
   }
-  return { checkToken, fetchRepo };
+
+  return { checkToken, fetchBatch };
 }
 
 /**

@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { afterEach, test } from "bun:test";
+
+const realFetch = globalThis.fetch;
+afterEach(() => {
+  globalThis.fetch = realFetch;
+});
 import {
   classifyStatus,
   makeGitHubClient,
@@ -59,68 +64,115 @@ test("classification and wait times follow real response signals", () => {
   );
 });
 
-test("client maps success and failure responses", async (t) => {
-  const original = globalThis.fetch;
-  t.after(() => {
-    globalThis.fetch = original;
-  });
+test("batched responses map to per-repository outcomes", async () => {
   const client = makeGitHubClient("token");
-  const seen: Array<Array<[string, string]>> = [];
+  const seen: Array<{ url: string; init: RequestInit | undefined }> = [];
   let response: Response = new Response(
     JSON.stringify({
-      pushed_at: "2020-01-02T03:04:05Z",
-      archived: true,
-      stargazers_count: 42,
+      data: {
+        r0: {
+          pushedAt: "2020-01-02T03:04:05Z",
+          stargazerCount: 42,
+          isArchived: true,
+        },
+        r1: null,
+        r2: {
+          pushedAt: null,
+          stargazerCount: 0,
+          isArchived: false,
+        },
+      },
+      errors: [
+        {
+          type: "NOT_FOUND",
+          path: ["r1"],
+          message: "Could not resolve to a Repository",
+        },
+      ],
     }),
     { status: 200 },
   );
-  globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
-    seen.push((init?.headers ?? []) as Array<[string, string]>);
+  globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
+    seen.push({ url: String(url), init });
     return response;
-  }) as typeof fetch;
+  }) as unknown as typeof fetch;
 
-  const repo = await client.fetchRepo("o", "r");
+  const batch = await client.fetchBatch([
+    { owner: "o", repo: "a" },
+    { owner: "o", repo: "b" },
+    { owner: "o", repo: "c" },
+  ]);
+  // One request for the whole batch, and it is a GraphQL POST.
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0]?.url, "https://api.github.com/graphql");
+  assert.equal(seen[0]?.init?.method, "POST");
+  assert.equal(batch.infos.length, 3);
+
+  const [first, second, third] = batch.infos;
   assert.ok(
-    repo.ok &&
-      repo.archived &&
-      repo.stars === 42 &&
-      repo.pushedAt?.toISOString() === "2020-01-02T03:04:05.000Z",
+    first?.ok &&
+      first.archived &&
+      first.stars === 42 &&
+      first.pushedAt?.toISOString() === "2020-01-02T03:04:05.000Z",
   );
-  // Nothing is conditional: no If-None-Match header is ever sent.
+  // A repository missing from the response keeps its real reason, in place.
+  assert.ok(second !== undefined && !second.ok);
+  assert.match(second.error, /deleted|private/);
+  assert.ok(third?.ok && third.stars === 0 && third.pushedAt === null);
+
+  // The query names every repository and asks for exactly the three fields.
+  const body = JSON.parse(String(seen[0]?.init?.body)) as { query: string };
+  for (const [alias, repo] of [
+    ["r0", "a"],
+    ["r1", "b"],
+    ["r2", "c"],
+  ] as const)
+    assert.ok(
+      body.query.includes(`${alias}: repository(`) &&
+        body.query.includes(`"${repo}"`),
+      alias,
+    );
+  for (const field of ["pushedAt", "stargazerCount", "isArchived"])
+    assert.ok(body.query.includes(field), field);
+  // REST version headers are not sent to GraphQL.
+  const sent = (seen[0]?.init?.headers ?? []) as Array<[string, string]>;
   assert.equal(
-    seen.at(-1)?.find(([key]) => key.toLowerCase() === "if-none-match")?.[1],
+    sent.find(([key]) => key === "X-GitHub-Api-Version"),
     undefined,
   );
 
-  const fetchFail = async (value: Response): Promise<RepoFailure> => {
+  const failWith = async (
+    value: Response,
+  ): Promise<RepoFailure | undefined> => {
     response = value;
-    const result = await client.fetchRepo("o", "r");
-    assert.ok(!result.ok);
-    return result;
+    const result = await client.fetchBatch([{ owner: "o", repo: "a" }]);
+    // A failed request fails the whole batch, so every entry shares a reason.
+    assert.ok(result.infos.every((info) => info === result.infos[0]));
+    const info = result.infos[0];
+    return info !== undefined && !info.ok ? info : undefined;
   };
-  assert.ok(
-    (await fetchFail(new Response("", { status: 404 }))).error.includes(
-      "deleted",
-    ),
+  assert.match(
+    (await failWith(new Response("", { status: 404 })))?.error ?? "",
+    /deleted/,
   );
   assert.equal(
-    (await fetchFail(new Response("", { status: 401 }))).retry,
+    (await failWith(new Response("", { status: 401 })))?.retry,
     undefined,
   );
   assert.equal(
     (
-      await fetchFail(
+      await failWith(
         new Response("f", {
           status: 403,
           headers: { "X-RateLimit-Reset": "1700000000" },
         }),
       )
-    ).retry,
+    )?.retry,
     undefined,
   );
   assert.equal(
     (
-      await fetchFail(
+      await failWith(
         new Response(
           JSON.stringify({
             message: "You have exceeded a secondary rate limit",
@@ -128,25 +180,32 @@ test("client maps success and failure responses", async (t) => {
           { status: 403 },
         ),
       )
-    ).retry?.kind,
+    )?.retry?.kind,
     "rate-limit",
   );
   assert.equal(
-    (await fetchFail(new Response("", { status: 429 }))).retry?.kind,
+    (await failWith(new Response("", { status: 429 })))?.retry?.kind,
     "rate-limit",
   );
-  assert.deepEqual((await fetchFail(new Response("", { status: 503 }))).retry, {
+  assert.deepEqual((await failWith(new Response("", { status: 503 })))?.retry, {
     kind: "transient",
   });
+
+  // A 200 whose body is not usable JSON is a per-repository error, not a throw.
+  response = new Response("not json", { status: 200 });
+  const malformed = await client.fetchBatch([{ owner: "o", repo: "a" }]);
+  assert.ok(malformed.infos[0] !== undefined && !malformed.infos[0].ok);
 
   globalThis.fetch = (async () => {
     const error = new Error("operation timed out");
     error.name = "TimeoutError";
     throw error;
-  }) as typeof fetch;
-  const timedOut = await client.fetchRepo("o", "r");
+  }) as unknown as typeof fetch;
+  const timedOut = (await client.fetchBatch([{ owner: "o", repo: "a" }]))
+    .infos[0];
   assert.ok(
-    !timedOut.ok &&
+    timedOut !== undefined &&
+      !timedOut.ok &&
       timedOut.error === "Timeout" &&
       timedOut.retry?.kind === "transient",
   );
@@ -157,20 +216,19 @@ test("client maps success and failure responses", async (t) => {
     const error = new Error("aborted");
     error.name = "AbortError";
     throw error;
-  }) as typeof fetch;
-  const cancelled = await client.fetchRepo("o", "r", controller.signal);
+  }) as unknown as typeof fetch;
+  const cancelled = (
+    await client.fetchBatch([{ owner: "o", repo: "a" }], controller.signal)
+  ).infos[0];
   assert.ok(
-    !cancelled.ok &&
+    cancelled !== undefined &&
+      !cancelled.ok &&
       cancelled.error === "Cancelled" &&
       cancelled.retry === undefined,
   );
 });
 
-test("token checks and the shared rate-limit coordinator", async (t) => {
-  const original = globalThis.fetch;
-  t.after(() => {
-    globalThis.fetch = original;
-  });
+test("token checks and the shared rate-limit coordinator", async () => {
   const client = makeGitHubClient("");
   const anonymous = await client.checkToken("");
   assert.ok(!anonymous.ok && anonymous.limit === 60);
@@ -178,11 +236,11 @@ test("token checks and the shared rate-limit coordinator", async (t) => {
     new Response(JSON.stringify({ login: "octocat" }), {
       status: 200,
       headers: { "X-RateLimit-Limit": "5000", "X-RateLimit-Remaining": "4999" },
-    })) as typeof fetch;
+    })) as unknown as typeof fetch;
   const valid = await client.checkToken("t");
   assert.ok(valid.ok && valid.login === "octocat" && valid.remaining === 4999);
   globalThis.fetch = (async () =>
-    new Response("", { status: 401 })) as typeof fetch;
+    new Response("", { status: 401 })) as unknown as typeof fetch;
   assert.ok(!(await client.checkToken("bad")).ok);
 
   const controller = new AbortController();

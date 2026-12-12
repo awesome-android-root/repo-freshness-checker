@@ -13,9 +13,10 @@ import {
 import { useRef, useState } from "preact/hooks";
 import type { TargetedDragEvent, TargetedEvent } from "preact";
 import {
-  DEFAULT_WORKERS,
-  MAX_WORKERS,
-  MIN_WORKERS,
+  DEFAULT_BATCH,
+  MAX_RETRIES,
+  MAX_BATCH,
+  MIN_BATCH,
 } from "../../src/constants.ts";
 import { formatInteger } from "../../src/core/format.ts";
 import { summarize } from "../../src/core/classification.ts";
@@ -238,8 +239,8 @@ export function SetupStep({
   checking,
   onCheck,
   onClearToken,
-  workers,
-  onWorkers,
+  batchSize,
+  onBatchSize,
   onStart,
 }: {
   count: number;
@@ -249,8 +250,8 @@ export function SetupStep({
   checking: boolean;
   onCheck: () => void;
   onClearToken: () => void;
-  workers: number;
-  onWorkers: (value: number) => void;
+  batchSize: number;
+  onBatchSize: (value: number) => void;
   onStart: () => void;
 }) {
   return (
@@ -319,15 +320,15 @@ export function SetupStep({
         </div>
 
         <div className="w-full sm:w-auto">
-          <label className="label" htmlFor="workers">
-            Workers
+          <label className="label" htmlFor="batch">
+            Per request
           </label>
           <Input
-            id="workers"
+            id="batch"
             type="number"
-            min={MIN_WORKERS}
-            max={MAX_WORKERS}
-            value={workers}
+            min={MIN_BATCH}
+            max={MAX_BATCH}
+            value={batchSize}
             className="mono w-full sm:field-auto"
             onInput={(event) => {
               // An empty field is a transient state while retyping: keep the
@@ -336,10 +337,10 @@ export function SetupStep({
               if (raw === "") return;
               const next = Number(raw);
               if (Number.isInteger(next))
-                onWorkers(Math.min(MAX_WORKERS, Math.max(MIN_WORKERS, next)));
+                onBatchSize(Math.min(MAX_BATCH, Math.max(MIN_BATCH, next)));
             }}
             onBlur={(event) => {
-              event.currentTarget.value = String(workers);
+              event.currentTarget.value = String(batchSize);
             }}
           />
         </div>
@@ -354,9 +355,9 @@ export function SetupStep({
           Scan {count} repositor{count === 1 ? "y" : "ies"}
         </Button>
         <p className="hint w-full">
-          Default {DEFAULT_WORKERS} workers ({MIN_WORKERS}–{MAX_WORKERS}).
-          Workers share one rate-limit coordinator; each repository gets 3
-          retries.
+          Repositories checked per GraphQL request ({MIN_BATCH}–{MAX_BATCH},
+          default {DEFAULT_BATCH}). Fewer requests means fewer round trips;
+          every repository still gets {MAX_RETRIES} retries.
         </p>
       </form>
     </Card>

@@ -104,7 +104,7 @@ export function useScan() {
     async (
       repos: readonly RepoPair[],
       token: string,
-      workers: number,
+      batchSize: number,
     ): Promise<void> => {
       if (running.current || !repos.length) return;
       running.current = true;
@@ -130,7 +130,8 @@ export function useScan() {
       try {
         const result = await processRepos(repos, {
           client: makeGitHubClient(token.trim()),
-          maxWorkers: workers,
+          // Anonymous callers use REST, one repository per request.
+          batchSize: token.trim() === "" ? 1 : batchSize,
           maxRetries: MAX_RETRIES,
           sleep,
           now: () => Date.now(),
