@@ -356,55 +356,87 @@ function readNode(value: unknown): RepoNode | null {
   return shaped ? node : null;
 }
 
+/** One GraphQL error as a repository outcome. Only rate limits retry. */
+function graphqlFailure(
+  issue: GraphQLIssue | undefined,
+  meta: ResponseMeta,
+): RepoFailure {
+  switch (issue?.type) {
+    case "RATE_LIMITED":
+      return repoFailure("Rate limited", meta, {
+        kind: "rate-limit",
+        limit: "rate_limit",
+      });
+    case "NOT_FOUND":
+      return repoFailure("Not found (deleted / private)", meta);
+    case "FORBIDDEN":
+      return repoFailure("Forbidden (token cannot read this repository)", meta);
+    default:
+      return repoFailure(
+        typeof issue?.message === "string"
+          ? issue.message
+          : "Malformed API response",
+        meta,
+      );
+  }
+}
+
+/** The index of a `rN` alias, or null when it is not one of ours. */
+function aliasIndex(alias: unknown, expected: number): number | null {
+  if (typeof alias !== "string") return null;
+  const index = Number(ALIAS.exec(alias)?.[1]);
+  return Number.isInteger(index) && index >= 0 && index < expected
+    ? index
+    : null;
+}
+
 /**
  * Turn one GraphQL response into per-repository outcomes in request order.
  *
- * `data` is only trusted for the alias keys; every value is revalidated. An
- * alias that is `null`, missing, or shaped unexpectedly becomes an error entry
- * rather than shifting the alignment of the batch.
+ * Every value is revalidated. A repository with its own error keeps that
+ * error; a repository missing from `data` without one is malformed. A body
+ * that is not a usable GraphQL response fails every entry with its first error.
  */
 function readBatch(
   text: string,
   expected: number,
   meta: ResponseMeta,
 ): RepoInfo[] {
-  const malformed = repoFailure("Malformed API response", meta);
-  const infos: RepoInfo[] = Array.from({ length: expected }, () => malformed);
+  const allFailed = (issue: GraphQLIssue | undefined): RepoInfo[] =>
+    Array.from({ length: expected }, () => graphqlFailure(issue, meta));
 
-  let payload: GraphQLPayload;
+  let payload: unknown;
   try {
-    payload = JSON.parse(text) as GraphQLPayload;
+    payload = JSON.parse(text);
   } catch {
-    return infos;
+    return allFailed(undefined);
   }
-  const data = payload.data;
-  if (typeof data !== "object" || data === null) return infos;
+  if (typeof payload !== "object" || payload === null)
+    return allFailed(undefined);
+  const body = payload as GraphQLPayload;
+  const issues = Array.isArray(body.errors) ? body.errors : [];
+  const data: unknown = body.data;
+  if (typeof data !== "object" || data === null || Array.isArray(data))
+    return allFailed(issues[0]);
 
-  // Per-alias NOT_FOUND errors name the alias in `path`, so each gets the real
-  // reason ("not found") instead of a generic failure.
-  const messages: string[] = [];
-  for (const error of payload.errors ?? []) {
-    const alias = Array.isArray(error.path) ? error.path[0] : undefined;
-    if (typeof alias !== "string") continue;
-    const index = Number(ALIAS.exec(alias)?.[1]);
-    if (!Number.isInteger(index) || index < 0 || index >= expected) continue;
-    messages[index] =
-      error.type === "NOT_FOUND"
-        ? "Not found (deleted / private)"
-        : (error.message ?? "GraphQL error");
+  const issueFor: Array<GraphQLIssue | undefined> = [];
+  for (const issue of issues) {
+    if (typeof issue !== "object" || issue === null) continue;
+    const alias: unknown = Array.isArray(issue.path)
+      ? issue.path[0]
+      : undefined;
+    const index = aliasIndex(alias, expected);
+    if (index !== null) issueFor[index] ??= issue;
   }
 
+  const infos: RepoInfo[] = Array.from({ length: expected }, (_, index) =>
+    graphqlFailure(issueFor[index], meta),
+  );
   for (const [key, value] of Object.entries(data)) {
-    const index = Number(ALIAS.exec(key)?.[1]);
-    if (!Number.isInteger(index) || index < 0 || index >= expected) continue;
+    const index = aliasIndex(key, expected);
+    if (index === null) continue;
     const node = readNode(value);
-    if (node === null) {
-      infos[index] = repoFailure(
-        messages[index] ?? "Malformed API response",
-        meta,
-      );
-      continue;
-    }
+    if (node === null) continue;
     infos[index] = {
       ok: true,
       pushedAt: parseTimestamp(node.pushedAt),
@@ -412,12 +444,6 @@ function readBatch(
       stars: Math.trunc(node.stargazerCount),
       meta,
     };
-  }
-  // An alias with an error but no node value still reports its real reason.
-  for (let index = 0; index < expected; index += 1) {
-    const message = messages[index];
-    if (message !== undefined && infos[index] === malformed)
-      infos[index] = repoFailure(message, meta);
   }
   return infos;
 }
@@ -605,9 +631,25 @@ export class RateLimitCoordinator {
     this.remaining = quota.remaining;
     this.resetTs = quota.resetTs;
   }
+  /**
+   * Responses from concurrent requests can arrive out of order. Within one
+   * window the quota only falls, so keep the lowest value seen. A later reset
+   * timestamp starts a new window; an earlier one is stale and ignored.
+   */
   noteResponse(meta: ResponseMeta): void {
-    this.remaining = integer(meta.rateLimitRemaining) ?? this.remaining;
-    this.resetTs = integer(meta.rateLimitReset) ?? this.resetTs;
+    const remaining = integer(meta.rateLimitRemaining);
+    const reset = integer(meta.rateLimitReset);
+    if (reset !== null && this.resetTs !== null && reset < this.resetTs) return;
+    if (reset !== null && reset !== this.resetTs) {
+      this.resetTs = reset;
+      if (remaining !== null) this.remaining = remaining;
+      return;
+    }
+    if (remaining !== null)
+      this.remaining =
+        this.remaining === null
+          ? remaining
+          : Math.min(this.remaining, remaining);
   }
   async waitUntilReset(log: ((message: string) => void) | null): Promise<void> {
     if (this.remaining === null || this.remaining > 0 || this.signal?.aborted)

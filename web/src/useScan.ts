@@ -69,6 +69,7 @@ export function useScan() {
     return () => {
       alive.current = false;
       abort.current?.abort();
+      tokenCheck.current?.abort();
     };
   }, []);
 
@@ -76,20 +77,38 @@ export function useScan() {
     if (alive.current) setState((previous) => ({ ...previous, ...next }));
   }, []);
 
+  // Token checks are cancellable, and only the newest check may write its
+  // result. Clearing or changing the token invalidates any check in flight.
+  const tokenCheck = useRef<AbortController | null>(null);
+
+  const invalidateToken = useCallback((): void => {
+    tokenCheck.current?.abort();
+    tokenCheck.current = null;
+  }, []);
+
   const checkToken = useCallback(
     async (token: string): Promise<void> => {
+      invalidateToken();
       const value = token.trim();
       patch({ checkingToken: value !== "", token: null });
       if (!value) return;
-      const info = await makeGitHubClient(value).checkToken(value, null);
+      const controller = new AbortController();
+      tokenCheck.current = controller;
+      const info = await makeGitHubClient(value).checkToken(
+        value,
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      tokenCheck.current = null;
       patch({ token: info, checkingToken: false });
     },
-    [patch],
+    [patch, invalidateToken],
   );
 
   const clearToken = useCallback((): void => {
+    invalidateToken();
     patch({ token: null, checkingToken: false });
-  }, [patch]);
+  }, [patch, invalidateToken]);
 
   const cancel = useCallback((): void => {
     abort.current?.abort();

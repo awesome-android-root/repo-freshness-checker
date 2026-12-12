@@ -8,6 +8,7 @@ import type {
   ProcessResult,
   ProgressInfo,
   RateLimitInfo,
+  RepoFailure,
   RepoInfo,
   RepoPair,
   RepoRecord,
@@ -16,7 +17,7 @@ import type {
 
 export interface ProcessOptions {
   readonly client: GitHubClient;
-  /** Aliases per request; batch size, not a worker count. */
+  /** Repositories per request. */
   readonly batchSize: number;
   readonly maxRetries: number;
   readonly sleep: Sleep;
@@ -40,14 +41,14 @@ const emptyMeta: ResponseMeta = {
 const nameOf = (pair: RepoPair): string => `${pair.owner}/${pair.repo}`;
 const urlOf = (pair: RepoPair): string => `https://github.com/${nameOf(pair)}`;
 
-/** Error text once retries are spent, and the wait before the next attempt. */
-const exhausted = (info: RepoInfo & { ok: false }): string =>
+/** Error text once retries are spent. */
+const exhausted = (info: RepoFailure): string =>
   info.retry?.kind === "rate-limit"
     ? "Rate-limited (retries exhausted)"
     : `${info.error} (retries exhausted)`;
 
 function backoff(
-  info: RepoInfo & { ok: false },
+  info: RepoFailure,
   attempt: number,
   nowMs: number,
 ): { wait: number; label: string } {
@@ -60,12 +61,12 @@ function backoff(
 }
 
 /**
- * Check repositories in batches of `batchSize`, one request per batch.
+ * Check repositories in batches, one request per batch, several in flight.
  *
- * Lossless invariant: discovered = results + errors + unprocessed. A batch
- * that fails for a retryable reason is retried as a unit, so no repository is
- * ever dropped or double-counted. On cancellation, only genuinely completed
- * batches are counted; the rest stay in `unprocessed`.
+ * Lossless invariant: discovered = results + errors + unprocessed. Only a
+ * repository whose failure is retryable is sent again, and only it: successes
+ * and final errors keep their place and are never repeated. On cancellation,
+ * completed results are kept and everything else stays unprocessed.
  */
 export async function processRepos(
   repos: readonly RepoPair[],
@@ -75,6 +76,7 @@ export async function processRepos(
   const signal = options.signal;
   const onLog = options.onLog;
   const onProgress = options.onProgress;
+  const aborted = (): boolean => signal !== null && signal.aborted;
   const coordinator = new RateLimitCoordinator(signal, sleeper, now);
   if (options.initialRate !== null) coordinator.setInitial(options.initialRate);
 
@@ -82,12 +84,7 @@ export async function processRepos(
   const results: RepoRecord[] = [];
   const errors: ErrorRecord[] = [];
   if (total === 0)
-    return {
-      results,
-      errors,
-      cancelled: signal !== null && signal.aborted,
-      unprocessed: 0,
-    };
+    return { results, errors, cancelled: aborted(), unprocessed: 0 };
 
   const size = Math.max(1, Math.trunc(batchSize));
   const batches: RepoPair[][] = [];
@@ -96,14 +93,15 @@ export async function processRepos(
 
   const started = performance.now();
   let processed = 0;
-  // Outcomes stored per batch so the final order follows discovery order even
+  // Outcomes per batch, so the final order follows discovery order even
   // though batches complete out of order.
-  const outcomes: Array<RepoInfo[] | undefined> = new Array(batches.length);
+  const outcomes: Array<Array<RepoInfo | undefined> | undefined> = new Array(
+    batches.length,
+  );
 
-  /** Record a finished batch's outcomes and report progress. */
-  const settle = (index: number, infos: RepoInfo[]): void => {
+  const settle = (index: number, infos: Array<RepoInfo | undefined>): void => {
     outcomes[index] = infos;
-    processed += infos.length;
+    processed += infos.filter((info) => info !== undefined).length;
     const elapsed = (performance.now() - started) / 1000;
     const rate = elapsed > 0 ? processed / elapsed : 0;
     onProgress({
@@ -114,54 +112,80 @@ export async function processRepos(
     });
   };
 
-  /** One batch, retried as a unit until it succeeds or retries run out. */
+  /**
+   * Check one batch. A repository that failed retryably is sent again alone,
+   * at its original position. Entries left undefined were never checked.
+   */
   const checkBatch = async (
     batch: readonly RepoPair[],
-  ): Promise<RepoInfo[]> => {
-    for (let attempt = 0; ; attempt += 1) {
-      if (signal !== null && signal.aborted) return [];
+  ): Promise<Array<RepoInfo | undefined>> => {
+    const infos: Array<RepoInfo | undefined> = batch.map(() => undefined);
+    // `retries` is per repository, so a shared batch failure spends none of
+    // a repository's own retry budget unless it is what failed.
+    let pending = batch.map((pair, index) => ({ index, pair, retries: 0 }));
+    while (pending.length > 0) {
+      if (aborted()) return infos;
       await coordinator.waitUntilReset(onLog);
-      if (signal !== null && signal.aborted) return [];
+      if (aborted()) return infos;
+
       let result: BatchResult;
       try {
-        result = await client.fetchBatch(batch, signal);
+        result = await client.fetchBatch(
+          pending.map((item) => item.pair),
+          signal,
+        );
       } catch (error) {
-        return batch.map(() => ({
-          ok: false as const,
-          error: `Worker error: ${errorMessage(error)}`,
+        const message = `Worker error: ${errorMessage(error)}`;
+        result = {
+          infos: pending.map(() => ({
+            ok: false,
+            error: message,
+            meta: emptyMeta,
+            retry: undefined,
+          })),
           meta: emptyMeta,
-          retry: undefined,
-        }));
+        };
       }
       coordinator.noteResponse(result.meta);
-      // Cancelled mid-flight and nothing came back: never checked, so it is
-      // unprocessed rather than a failed repository. Completed data is kept.
-      const checked = result.infos.some((info) => info.ok);
-      if (signal !== null && signal.aborted && !checked) return [];
-      // A whole batch shares one failure only when the request itself failed.
-      const first = result.infos[0];
-      const wholeFailure =
-        first !== undefined &&
-        !first.ok &&
-        result.infos.every((info) => !info.ok && info.error === first.error);
-      if (!wholeFailure || !first.retry || attempt >= maxRetries)
-        return result.infos;
-      const { wait, label } = backoff(first, attempt, now());
+
+      if (aborted()) {
+        // A cancelled request is not a failed repository: only real results
+        // from this response are kept.
+        for (const [offset, item] of pending.entries()) {
+          const info = result.infos[offset];
+          if (info?.ok) infos[item.index] = info;
+        }
+        return infos;
+      }
+
+      const retrying: typeof pending = [];
+      let delay: { info: RepoFailure; retries: number } | undefined;
+      for (const [offset, item] of pending.entries()) {
+        const info = result.infos[offset];
+        if (info === undefined) continue;
+        infos[item.index] = info;
+        if (!info.ok && info.retry && item.retries < maxRetries) {
+          retrying.push({ ...item, retries: item.retries + 1 });
+          delay ??= { info, retries: item.retries };
+        }
+      }
+      if (delay === undefined) break;
+      pending = retrying;
+      const { wait, label } = backoff(delay.info, delay.retries, now());
       onLog(`${label} - waiting ${Math.round(wait)}s ...`);
       await sleeper(wait, signal);
     }
+    return infos;
   };
 
-  // Batches run concurrently, a few at a time: one request each, so the
-  // parallelism is in-flight requests rather than per-repository workers.
+  // Batches run a few at a time: each is one request, so parallelism is
+  // in-flight requests rather than per-repository workers.
   let next = 0;
   const lane = async (): Promise<void> => {
-    while (next < batches.length) {
-      if (signal !== null && signal.aborted) return;
+    while (next < batches.length && !aborted()) {
       const index = next;
       next += 1;
-      const infos = await checkBatch(batches[index] ?? []);
-      if (infos.length > 0) settle(index, infos);
+      settle(index, await checkBatch(batches[index] ?? []));
     }
   };
   await Promise.all(
@@ -195,7 +219,7 @@ export async function processRepos(
   return {
     results,
     errors,
-    cancelled: signal !== null && signal.aborted,
+    cancelled: aborted(),
     unprocessed: total - processed,
   };
 }

@@ -262,3 +262,102 @@ test("token checks and the shared rate-limit coordinator", async () => {
   await coordinator.waitUntilReset(null);
   assert.equal(waits, 1);
 });
+
+test("out-of-order responses cannot raise the observed quota", async () => {
+  const waits: number[] = [];
+  const coordinator = new RateLimitCoordinator(
+    null,
+    async (seconds) => {
+      waits.push(seconds);
+    },
+    () => 0,
+  );
+  const reply = (remaining: string, reset: string): void =>
+    coordinator.noteResponse(
+      meta({ rateLimitRemaining: remaining, rateLimitReset: reset }),
+    );
+  // A late "455" from the same window must not undo the observed "450".
+  reply("480", "1000");
+  reply("450", "1000");
+  reply("455", "1000");
+  reply("0", "1000");
+  reply("5", "1000");
+  await coordinator.waitUntilReset(null);
+  assert.equal(waits.length, 1, "still exhausted in the same window");
+
+  // A later reset starts a new window, whose quota is taken as reported.
+  const next = new RateLimitCoordinator(
+    null,
+    async () => {},
+    () => 0,
+  );
+  next.noteResponse(meta({ rateLimitRemaining: "0", rateLimitReset: "1000" }));
+  next.noteResponse(meta({ rateLimitRemaining: "5", rateLimitReset: "2000" }));
+  let slept = false;
+  const probe = new RateLimitCoordinator(
+    null,
+    async () => {
+      slept = true;
+    },
+    () => 0,
+  );
+  probe.noteResponse(meta({ rateLimitRemaining: "0", rateLimitReset: "2000" }));
+  probe.noteResponse(meta({ rateLimitRemaining: "5", rateLimitReset: "1000" }));
+  await probe.waitUntilReset(null);
+  assert.equal(
+    slept,
+    true,
+    "an older window is stale and must not reset the quota",
+  );
+});
+
+test("GraphQL errors map to retry policy and never throw", async () => {
+  const send = (body: string) => {
+    globalThis.fetch = (async () =>
+      new Response(body, { status: 200 })) as unknown as typeof fetch;
+    return makeGitHubClient("token").fetchBatch([
+      { owner: "o", repo: "a" },
+      { owner: "o", repo: "b" },
+    ]);
+  };
+  const rateLimited = await send(
+    JSON.stringify({
+      data: { r0: null, r1: null },
+      errors: [{ type: "RATE_LIMITED", path: ["r0"], message: "limit" }],
+    }),
+  );
+  assert.deepEqual(
+    rateLimited.infos[0] &&
+      !rateLimited.infos[0].ok &&
+      rateLimited.infos[0].retry,
+    {
+      kind: "rate-limit",
+      limit: "rate_limit",
+    },
+  );
+  // The alias without an error is malformed, not retryable.
+  assert.ok(
+    rateLimited.infos[1] &&
+      !rateLimited.infos[1].ok &&
+      rateLimited.infos[1].retry === undefined,
+  );
+
+  const topLevel = await send(
+    JSON.stringify({
+      data: null,
+      errors: [{ type: "FORBIDDEN", message: "no" }],
+    }),
+  );
+  assert.ok(
+    topLevel.infos.every((info) => !info.ok && /Forbidden/.test(info.error)),
+  );
+
+  for (const body of ["null", "[]", '"text"', '{"data":[1]}', "{}"]) {
+    const result = await send(body);
+    assert.equal(result.infos.length, 2, body);
+    assert.ok(
+      result.infos.every((info) => !info.ok),
+      body,
+    );
+  }
+});

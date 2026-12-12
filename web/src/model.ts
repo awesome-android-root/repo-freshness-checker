@@ -148,8 +148,11 @@ export function saveReports(
       const link = document.createElement("a");
       link.href = url;
       link.download = `freshness_report.${report.format}`;
+      document.body.append(link);
       link.click();
-      URL.revokeObjectURL(url);
+      link.remove();
+      // Revoking synchronously can abort the download in some browsers.
+      window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
     }, index * 150);
   }
 }

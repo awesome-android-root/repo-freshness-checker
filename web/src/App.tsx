@@ -118,7 +118,7 @@ export function App() {
             token={token}
             onToken={(value) => {
               setToken(value);
-              if (!value.trim()) scan.clearToken();
+              scan.clearToken();
             }}
             tokenStatus={scan.token}
             checking={scan.checkingToken}

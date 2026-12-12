@@ -24,11 +24,15 @@ const limited = (): RepoInfo => ({
 
 test("one request per batch, every repository exactly one outcome", async () => {
   const batchSizes: number[] = [];
+  const retriedAlone: string[] = [];
+  let r2Requests = 0;
   const progress: number[] = [];
   const client = fakeClient({
     fetchBatch: async (batch) => {
       // Capture the call index before awaiting: batches run concurrently.
       const call = batchSizes.push(batch.length);
+      if (batch.length === 1) retriedAlone.push(batch[0]?.repo ?? "");
+      if (batch.some((pair) => pair.repo === "r2")) r2Requests += 1;
       await new Promise((resolve) => setTimeout(resolve, 0));
       // The very first request fails as a whole (network-level), and is
       // retried as a whole. Per-repository failures are separate below.
@@ -59,12 +63,16 @@ test("one request per batch, every repository exactly one outcome", async () => 
     }),
   );
 
-  // 20 repositories at 7 per request: 3 requests, plus one retry of the first.
-  // Batches run concurrently, so compare the multiset of sizes.
+  // 20 repositories at 7 per request: 3 requests, plus one retry of the first
+  // batch. Batches run concurrently, so compare the multiset of sizes. r2 is
+  // then re-sent alone, and gets exactly maxRetries (3) retries in total: the
+  // batch retry counts as one of them.
   assert.deepEqual(
     [...batchSizes].sort((a, b) => a - b),
-    [6, 7, 7, 7],
+    [1, 1, 6, 7, 7, 7],
   );
+  assert.deepEqual(retriedAlone, ["r2", "r2"]);
+  assert.equal(r2Requests, 4);
   assert.equal(outcome.results.length, 19);
   assert.equal(outcome.errors.length, 1);
   assert.equal(outcome.unprocessed, 0);
@@ -159,4 +167,48 @@ test("cancellation preserves completed batches and empty input is valid", async 
     cancelled: false,
     unprocessed: 0,
   });
+});
+
+test("a mixed batch re-sends only the retryable repository, once per success", async () => {
+  const sent: string[][] = [];
+  const client = fakeClient({
+    fetchBatch: async (batch) => {
+      sent.push(batch.map((pair) => pair.repo));
+      return {
+        infos: batch.map((pair): RepoInfo => {
+          if (
+            pair.repo === "r1" &&
+            sent.filter((names) => names.includes("r1")).length === 1
+          )
+            return {
+              ok: false,
+              error: "Timeout",
+              meta: meta(),
+              retry: { kind: "transient" },
+            };
+          if (pair.repo === "r2")
+            return {
+              ok: false,
+              error: "Not found (deleted / private)",
+              meta: meta(),
+              retry: undefined,
+            };
+          return okRepo();
+        }),
+        meta: meta(),
+      };
+    },
+  });
+  const outcome = await processRepos(
+    repos.slice(0, 3),
+    processOptions({ client, batchSize: 3 }),
+  );
+  // r0 and r2 were never repeated; only r1 went out again, alone.
+  assert.deepEqual(sent, [["r0", "r1", "r2"], ["r1"]]);
+  assert.equal(outcome.results.length, 2);
+  assert.deepEqual(
+    outcome.errors.map((error) => error.error),
+    ["Not found (deleted / private)"],
+  );
+  lossless(outcome, 3);
 });
