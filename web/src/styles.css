@@ -61,9 +61,11 @@
 @layer base {
   html {
     background: var(--bg);
+    overflow-x: hidden;
   }
   body {
     margin: 0;
+    overflow-wrap: break-word;
     background: var(--bg);
     color: var(--ink);
     font: 14px/1.5 var(--font-sans);
@@ -119,19 +121,25 @@
   .panel-body {
     padding: 14px;
   }
+  /* Sticky so the account menu and theme toggle stay reachable while a long
+     results table is scrolled. */
   .bar {
+    position: sticky;
+    top: 0;
+    z-index: 30;
     border-bottom: 1px solid var(--line);
-    background: var(--surface);
+    background: color-mix(in srgb, var(--surface) 92%, transparent);
+    backdrop-filter: blur(6px);
   }
   .detail {
     width: 100%;
   }
   @media (min-width: 1024px) {
     .detail {
-      align-self: start;
-      width: 300px;
       position: sticky;
-      top: 12px;
+      top: 60px;
+      width: 300px;
+      min-width: 300px;
     }
   }
 
@@ -193,6 +201,9 @@
     .btn-sm {
       height: 26px;
     }
+    .acct > summary {
+      height: 26px;
+    }
   }
 
   /* Fields fill their container. Auto-width is opt-in (`.field-auto`) and only
@@ -215,6 +226,17 @@
       width: auto;
       min-width: 5ch;
     }
+  }
+  .field-batch {
+    width: 5.5ch;
+    min-width: 5.5ch;
+    padding: 0 4px;
+    text-align: center;
+  }
+  .batch {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
   }
   .field::placeholder {
     color: var(--ink-faint);
@@ -323,6 +345,7 @@
   }
   .repo-table-scroll {
     display: none;
+    width: 100%;
     max-height: 600px;
     overflow: auto;
     border: 1px solid var(--line);
@@ -412,7 +435,7 @@
   .scroll-list li {
     display: flex;
     flex-wrap: wrap;
-    align-items: baseline;
+    align-items: center;
     gap: 2px 12px;
     padding: 5px 10px;
     border-bottom: 1px solid var(--line);
@@ -491,6 +514,9 @@
   .btn {
     height: 42px;
   }
+  .acct > summary {
+    height: 40px;
+  }
   .btn-sm {
     height: 40px;
   }
@@ -553,30 +579,6 @@
   font-size: 12px;
 }
 
-.advanced {
-  position: relative;
-}
-.advanced > summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 32px;
-  padding: 0 2px;
-  cursor: pointer;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--ink-dim);
-  list-style: none;
-}
-.advanced > summary::-webkit-details-marker {
-  display: none;
-}
-.advanced > summary::marker {
-  content: none;
-}
-.advanced[open] > summary {
-  color: var(--ink);
-}
 .dl-menu {
   position: relative;
 }
@@ -651,6 +653,92 @@
 }
 .scan-progress[data-state="cancelled"]::-moz-progress-bar {
   background: var(--warn);
+}
+
+/* ── account menu in the header ─────────────────────────────── */
+.acct > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  max-width: 15rem;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink);
+  font: 500 13px var(--font-sans);
+  cursor: pointer;
+  list-style: none;
+}
+.acct > summary::-webkit-details-marker {
+  display: none;
+}
+.acct > summary:hover {
+  background: var(--raised);
+}
+.acct[open] > summary {
+  background: var(--raised);
+  border-color: var(--line);
+}
+.acct .chev {
+  opacity: 0.55;
+  transition: transform 0.12s;
+}
+.acct[open] .chev {
+  transform: rotate(180deg);
+}
+.acct-name {
+  max-width: 9rem;
+}
+.acct .avatar {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 16%, var(--raised));
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+.menu {
+  position: relative;
+}
+.menu-body {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 20;
+  width: min(20rem, calc(100vw - 1.5rem));
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.18);
+}
+.menu-links {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  border-color: var(--line);
+  font-size: 12px;
+}
+.menu-foot {
+  margin: 10px 0 0;
+  font-size: var(--t-micro);
+  color: var(--ink-faint);
+}
+.link-btn {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
 }
 
 dialog.confirm {

@@ -11,12 +11,17 @@ Workflow: **Import → Preview → Scan → Results**
   warning.
 - **Files** lists every imported file. Remove one with its button, or select
   several and remove them together, before any request is made.
-- **Scan** with an optional GitHub token. Repositories are checked in batches
-  (default 8 per request, 1–50 adjustable); see [How scanning works](#how-scanning-works).
+- **Scan** from the panel under the file list: the repository count, the
+  request size (default 8, 1–50), and one button. Repositories are checked in
+  batches; see [How scanning works](#how-scanning-works).
 - **Monitor** progress, retries and rate limits. **Cancel** keeps every
   completed result and labels the run as incomplete.
 - **Results**: summary, sortable/searchable/filterable table, detail panel, and
-  an unreachable section with each real error.
+  an unreachable section with each real error. Results stay on the page beside
+  the scan, and the last finished run is restored for the tab's session, so a
+  refresh does not throw away a long scan.
+- **Scan again** re-runs the same repositories in place; **Edit files** brings
+  the import, file list and scan panel back.
 - **Download** the Markdown and/or standalone HTML report.
 
 ## Development
@@ -45,15 +50,23 @@ bun run web:preview    # serve dist/web locally
 - Nothing is cached between scans. Retries use `Retry-After`, and
   `X-RateLimit-*` headers coordinate waiting across in-flight requests.
 
-## GitHub token
+## Signing in with a GitHub token
 
-Public repositories need no token and no scopes. A token raises the limit to
-5,000 requests/hour (GraphQL requires one). The app shows the limit, remaining
-count and reset time that GitHub returns; it does not hardcode quotas.
+There is no account system and no OAuth redirect: the app is static, so a
+GitHub token _is_ the sign-in. The account control in the header shows who the
+token belongs to (GitHub's `/user` login) and opens a menu with the form.
 
+- **Signed out**, it reads _Sign in_; opening the menu offers a token field and
+  two links to create one on GitHub (fine-grained or classic, read-only, no
+  scopes needed for public repositories).
+- **Signed in**, the header shows the login; the menu can replace the token or
+  **sign out**, which removes it from the field and from storage.
+- Public repositories need no token and no scopes. A token raises the limit to
+  5,000 requests/hour (GraphQL requires one). The menu shows the limit,
+  remaining count and reset time that GitHub returns; no quota is hardcoded.
 - Kept in `sessionStorage` for the tab's session only: it survives a refresh
   and is cleared when the tab closes. Never in `localStorage`, IndexedDB,
-  cookies or URLs, and never sent anywhere except `api.github.com`. **Clear**
+  cookies or URLs, and never sent anywhere except `api.github.com`. Signing out
   removes it.
 - A token is visible to other JavaScript running in the same origin. Use a
   fine-grained, read-only token and a dedicated browser profile if that matters.
@@ -104,5 +117,6 @@ The repository publishes no hosted URL; you deploy your own copy.
   classification, formatting, time. Pure TypeScript, no runtime dependencies.
 - `src/reports` - Markdown and HTML renderers (pure functions).
 - `src/constants.ts` - shared configuration.
-- `web/` - Preact UI, `useScan` lifecycle hook, file import.
+- `web/` - Preact UI: header account menu, scan panel, results table,
+  `useScan` lifecycle hook, file import, and the session-restored last run.
 - `tests/` - `bun test` suites for the engine and renderers.

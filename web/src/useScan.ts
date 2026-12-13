@@ -124,7 +124,11 @@ export function useScan() {
       repos: readonly RepoPair[],
       token: string,
       batchSize: number,
+      /** Called with every finished run so the page can persist it. */
+      onDone?: (scan: { total: number; result: ProcessResult }) => void,
     ): Promise<void> => {
+      // A finished scan can be run again from the results view; only a run in
+      // flight blocks a new one.
       if (running.current || !repos.length) return;
       running.current = true;
       const controller = new AbortController();
@@ -138,6 +142,7 @@ export function useScan() {
         },
         log: [],
       });
+      const anonymous = token.trim() === "";
       const note = (level: LogEvent["level"], message: string): void => {
         logged.current += 1;
         const event = { id: logged.current, at: Date.now(), level, message };
@@ -146,11 +151,16 @@ export function useScan() {
           log: [event, ...previous.log].slice(0, LOG_LIMIT),
         }));
       };
+      if (anonymous)
+        note(
+          "rate-limit",
+          "No token: one REST request per repository, about 60 an hour. Add a token in the account menu for batches.",
+        );
       try {
         const result = await processRepos(repos, {
           client: makeGitHubClient(token.trim()),
           // Anonymous callers use REST, one repository per request.
-          batchSize: token.trim() === "" ? 1 : batchSize,
+          batchSize: anonymous ? 1 : batchSize,
           maxRetries: MAX_RETRIES,
           sleep,
           now: () => Date.now(),
@@ -172,6 +182,7 @@ export function useScan() {
             note(/rate/i.test(message) ? "rate-limit" : "retry", message),
         });
         patch({ scan: { kind: "done", result, total: repos.length } });
+        onDone?.({ total: repos.length, result });
       } catch (error) {
         patch({
           scan: {

@@ -3,13 +3,11 @@ import {
   CircleStop,
   Download,
   FileText,
-  KeyRound,
   Play,
   RotateCcw,
   Trash2,
   TriangleAlert,
   Upload,
-  X,
 } from "lucide-preact";
 import { useRef, useState } from "preact/hooks";
 import type { TargetedDragEvent, TargetedEvent } from "preact";
@@ -17,23 +15,18 @@ import { MAX_BATCH, MIN_BATCH } from "../../src/constants.ts";
 import { formatInteger } from "../../src/core/format.ts";
 import { errorGroup, type ErrorGroup } from "../../src/core/errors.ts";
 import { summarize } from "../../src/core/classification.ts";
-import type {
-  ErrorRecord,
-  RepoRecord,
-  TokenInfo,
-} from "../../src/core/types.ts";
+import type { ErrorRecord, RepoRecord } from "../../src/core/types.ts";
 import {
   LARGE_IMPORT,
   bytesLabel,
   pct,
   duration,
   rate,
-  quota,
   type Preview,
 } from "./model.ts";
 import type { LogEvent, Scan } from "./useScan.ts";
 import { RepoTable, type Filter } from "./Table.tsx";
-import { Button, Card, Input, Note, facets, toneOf } from "./ui.tsx";
+import { Button, Card, Note, facets, toneOf } from "./ui.tsx";
 
 const MARKDOWN_ACCEPT = ".md";
 const clock = new Intl.DateTimeFormat(undefined, { timeStyle: "medium" });
@@ -253,129 +246,128 @@ export function PreviewStep({
   );
 }
 
-/** Scan: token (optional), repositories per request, start. */
-export function SetupStep({
+/**
+ * Scan: the one action that starts a run, with the request size beside it.
+ *
+ * The token lives in the account menu in the header, not here: scanning and
+ * signing in are separate jobs, and the token is entered once rather than on
+ * every run. Everything this panel needs about the credential is derived.
+ */
+export function ScanPanel({
+  files,
   count,
-  token,
-  onToken,
-  tokenStatus,
-  checking,
-  onCheck,
-  onClearToken,
   batchSize,
   onBatchSize,
+  token,
+  tokenOk,
+  checkingToken,
+  requestToken,
   onStart,
 }: {
+  files: number;
   count: number;
-  token: string;
-  onToken: (value: string) => void;
-  tokenStatus: TokenInfo | null;
-  checking: boolean;
-  onCheck: () => void;
-  onClearToken: () => void;
   batchSize: number;
   onBatchSize: (value: number) => void;
+  token: string;
+  /** The token in the field has been verified with GitHub. */
+  tokenOk: boolean;
+  checkingToken: boolean;
+  /** Opens the account menu, where a token is entered. */
+  requestToken: () => void;
   onStart: () => void;
 }) {
+  const anonymous = token.trim() === "";
+  const noun = count === 1 ? "repository" : "repositories";
+  const requests =
+    count === 0
+      ? 0
+      : anonymous
+        ? count
+        : Math.ceil(count / Math.max(MIN_BATCH, batchSize));
   return (
-    <Card title="Scan">
-      <form
-        className="flex flex-wrap items-end gap-3"
-        onSubmit={(event) => {
-          event.preventDefault();
-          onStart();
-        }}
-      >
-        <div className="w-full min-w-0 sm:flex-1">
-          <label className="label" htmlFor="token">
-            GitHub token <span className="faint">optional</span>
-          </label>
-          <div className="flex flex-wrap gap-2 sm:flex-nowrap">
-            <div className="relative min-w-0 flex-1">
-              <KeyRound
-                size={13}
-                aria-hidden="true"
-                className="pointer-events-none absolute top-2.5 left-2.5 opacity-50"
-              />
-              <Input
-                id="token"
-                type="password"
-                className="mono pl-8"
-                autoComplete="off"
-                spellcheck={false}
-                placeholder="ghp_…"
-                value={token}
-                onInput={(event) => onToken(event.currentTarget.value)}
-              />
-            </div>
-            <div className="flex gap-2">
-              <Button disabled={!token.trim() || checking} onClick={onCheck}>
-                {checking ? "Checking…" : "Check token"}
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="px-2"
-                disabled={!token && !tokenStatus}
-                onClick={onClearToken}
-                aria-label="Clear token"
-              >
-                <X size={14} aria-hidden="true" />
-              </Button>
-            </div>
-          </div>
-          <p className="hint mt-1">
-            Public repos work without a token.{" "}
-            <a
-              href="https://github.com/settings/personal-access-tokens/new"
-              target="_blank"
-              rel="noreferrer"
-              className="underline"
-            >
-              Create a token
-            </a>
+    <Card
+      title="Scan"
+      aside={
+        <span className="t-micro faint">
+          {anonymous
+            ? "No token"
+            : tokenOk
+              ? "Token verified"
+              : "Token unverified"}
+        </span>
+      }
+    >
+      <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
+        <div className="min-w-0 flex-1 basis-56">
+          <p className="t-ui">
+            {count === 0 ? (
+              "Nothing to scan yet"
+            ) : (
+              <>
+                <span className="mono">{formatInteger(count)}</span> {noun} from{" "}
+                <span className="mono">{formatInteger(files)}</span> file
+                {files === 1 ? "" : "s"}
+              </>
+            )}
           </p>
-          {tokenStatus ? (
-            <p
-              className="mt-1 flex flex-wrap items-baseline gap-x-2 t-meta"
-              role="status"
-            >
-              <span
-                style={{
-                  color:
-                    tokenStatus.level === "ok"
-                      ? "var(--ok)"
-                      : tokenStatus.level === "warn"
-                        ? "var(--warn)"
-                        : "var(--danger)",
-                }}
-              >
-                {tokenStatus.message}
-              </span>
-              <span className="mono faint">{quota(tokenStatus)}</span>
-            </p>
-          ) : null}
+          <p id="batch-hint" className="hint mt-0.5">
+            {count === 0 ? (
+              <>
+                Repositories are read from{" "}
+                <span className="mono">https://github.com/owner/repo</span>{" "}
+                links in the files above.
+              </>
+            ) : anonymous ? (
+              <>
+                One request per repository, about 60 an hour.{" "}
+                <button
+                  type="button"
+                  className="link-btn"
+                  onClick={requestToken}
+                >
+                  Add a token
+                </button>{" "}
+                to batch {batchSize} per request at 5,000 an hour.
+              </>
+            ) : tokenOk ? (
+              <>
+                Batched scan: about {formatInteger(requests)} request
+                {requests === 1 ? "" : "s"} at {batchSize} repositories each.
+              </>
+            ) : (
+              <>
+                The token has not been verified.{" "}
+                <button
+                  type="button"
+                  className="link-btn"
+                  onClick={requestToken}
+                >
+                  Check it
+                </button>{" "}
+                in the account menu, or scan anyway.
+              </>
+            )}
+          </p>
         </div>
 
-        <details className="advanced">
-          <summary className="label">Advanced</summary>
-          <div className="mt-2">
-            <label className="label" htmlFor="batch">
-              Repos per request
-            </label>
-            <Input
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="batch" htmlFor="batch">
+            <span className="label mb-1">Repos per request</span>
+            <input
               id="batch"
               type="number"
+              inputMode="numeric"
               min={MIN_BATCH}
               max={MAX_BATCH}
               value={batchSize}
-              className="mono field-auto w-full sm:w-auto"
+              className="field mono field-batch"
+              aria-describedby="batch-hint"
               onInput={(event) => {
                 // An empty field is a transient state while retyping: keep the
                 // last valid value instead of clamping "" to the minimum.
                 const raw = event.currentTarget.value;
                 if (raw === "") return;
-                const next = Number(raw);
+                const next = Math.round(Number(raw));
                 if (Number.isInteger(next))
                   onBatchSize(Math.min(MAX_BATCH, Math.max(MIN_BATCH, next)));
               }}
@@ -383,25 +375,25 @@ export function SetupStep({
                 event.currentTarget.value = String(batchSize);
               }}
             />
-          </div>
-        </details>
-
-        <Button
-          variant="primary"
-          type="submit"
-          disabled={count === 0}
-          className="w-full sm:w-auto"
-        >
-          <Play size={14} aria-hidden="true" />
-          Scan {count} repositor{count === 1 ? "y" : "ies"}
-        </Button>
-      </form>
-      {count > 60 && !token.trim() ? (
+          </label>
+          <Button
+            variant="primary"
+            disabled={count === 0 || checkingToken}
+            onClick={onStart}
+            className="grow sm:grow-0"
+          >
+            <Play size={14} aria-hidden="true" />
+            {checkingToken ? "Verifying token…" : `Scan ${noun}`}
+          </Button>
+        </div>
+      </div>
+      {anonymous && count > 60 ? (
         <div className="mt-3">
           <Note tone="warn">
-            <strong>No token:</strong> {count} repos would cost {count} requests,
-            and anonymous access allows about 60 per hour. A token raises the
-            limit to 5,000 per hour and batches requests.
+            <strong>No token:</strong> {formatInteger(count)} repositor
+            {count === 1 ? "y" : "ies"} means one request each, and anonymous
+            access allows about 60 an hour. A token raises the limit to 5,000 an
+            hour and batches requests.
           </Note>
         </div>
       ) : null}
@@ -414,12 +406,16 @@ export function ScanStep({
   scan,
   log,
   onCancel,
-  onReset,
+  onRescan,
+  onDismiss,
 }: {
   scan: Scan;
   log: readonly LogEvent[];
   onCancel: () => void;
-  onReset: () => void;
+  /** Run the same repositories again, keeping this card's place in the page. */
+  onRescan: () => void;
+  /** Hide the finished-scan card; results and the summary row stay. */
+  onDismiss: () => void;
 }) {
   // Large scans take minutes, so cancelling one goes through a native modal
   // dialog: focus is trapped, Escape dismisses it, and the page behind is inert.
@@ -448,6 +444,9 @@ export function ScanStep({
     else onCancel();
   };
   const eta = progress && progress.eta > 0 ? duration(progress.eta) : null;
+  // Without files there is nothing to run again; the summary row offers the
+  // same action, so it stays the single source of truth for "scan again".
+  const canRescan = total > 0;
   return (
     <Card
       title={title}
@@ -462,10 +461,21 @@ export function ScanStep({
             <CircleStop size={13} aria-hidden="true" />
             {scan.cancelling ? "Cancelling…" : "Cancel scan"}
           </Button>
+        ) : scan.kind === "failed" ? (
+          <div className="flex items-center gap-1.5">
+            <Button size="sm" onClick={onRescan} disabled={!canRescan}>
+              <RotateCcw size={13} aria-hidden="true" />
+              Try again
+            </Button>
+            <Button size="sm" variant="ghost" onClick={onDismiss}>
+              Dismiss
+            </Button>
+          </div>
         ) : (
-          <Button size="sm" onClick={onReset}>
-            <RotateCcw size={13} aria-hidden="true" />
-            New scan
+          // A finished run is already summarised under its title, and the row
+          // above carries "Scan again": the card only needs to be dismissable.
+          <Button size="sm" variant="ghost" onClick={onDismiss}>
+            Dismiss
           </Button>
         )
       }
@@ -481,8 +491,9 @@ export function ScanStep({
               Stop this scan?
             </h3>
             <p className="dim t-ui">
-              {left} repositories are still unchecked. Completed results are
-              kept.
+              <span className="mono">{formatInteger(left)}</span> repositor
+              {left === 1 ? "y is" : "ies are"} still unchecked. Completed
+              results are kept.
             </p>
             <div className="flex justify-end gap-2">
               <Button type="submit" value="keep" autoFocus>
@@ -655,6 +666,7 @@ export function ResultsStep({
   view,
   onView,
   onDownload,
+  restored = false,
 }: {
   results: readonly RepoRecord[];
   errors: readonly ErrorRecord[];
@@ -665,6 +677,8 @@ export function ResultsStep({
   view: readonly RepoRecord[] | null;
   onView: (rows: readonly RepoRecord[]) => void;
   onDownload: (format: "md" | "html" | "both") => void;
+  /** These results were restored from the tab's session, not just scanned. */
+  restored?: boolean;
 }) {
   const summary = summarize(results, errors, now);
   const unprocessed = total - results.length - errors.length;
@@ -679,11 +693,15 @@ export function ResultsStep({
   // status. "Unreachable" shows the table empty on purpose and lists the
   // errors below.
   const [filter, setFilter] = useState<Filter>("all");
-  const toggle = (key: Filter): void =>
-    setFilter(filter === key ? "all" : key);
+  const toggle = (key: Filter): void => setFilter(filter === key ? "all" : key);
 
   return (
     <div className="space-y-3">
+      {restored ? (
+        <p className="t-micro faint">
+          Restored from this tab's session. Scan again to refresh the dates.
+        </p>
+      ) : null}
       {cancelled || unprocessed > 0 ? (
         <Note tone="warn">
           <strong>Incomplete run.</strong> {checked} of {total} repositories

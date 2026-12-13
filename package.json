@@ -1,6 +1,6 @@
 {
   "name": "repo-freshness-checker",
-  "version": "3.1.0",
+  "version": "3.2.0",
   "private": true,
   "description": "rfc - a small, fast GitHub repository freshness checker (web app)",
   "type": "module",
