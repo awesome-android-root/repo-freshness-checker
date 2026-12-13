@@ -1,11 +1,8 @@
+const integers = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
+
 export function formatInteger(value: number): string {
-  const rounded = Math.trunc(value);
-  const sign = rounded < 0 ? "-" : "";
-  const digits = String(Math.abs(rounded)).replace(
-    /\B(?=(\d{3})+(?!\d))/g,
-    ",",
-  );
-  return `${sign}${digits}`;
+  // `+ 0` folds negative zero into zero, which Intl would otherwise print as "-0".
+  return integers.format(Math.trunc(value) + 0);
 }
 
 export function utcDate(date: Date): string {

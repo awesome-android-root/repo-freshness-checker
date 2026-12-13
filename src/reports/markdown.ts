@@ -8,35 +8,21 @@ import {
 } from "../core/classification.ts";
 import { VERSION } from "../constants.ts";
 import { formatInteger, percent, utcDate, utcMinute } from "../core/format.ts";
-import { writeTextAtomic } from "../storage/storage.ts";
 import type { ErrorRecord, RepoRecord, StatusKey } from "../core/types.ts";
 
-const STATUS_ORDER: Record<StatusKey, number> = {
-  old: 0,
-  archived: 1,
-  stale: 2,
-  aging: 3,
-  active: 4,
-  unknown: 5,
+/** Most urgent first; unflagged repositories sort last. */
+const STATUS_ORDER: Record<StatusKey | "none", number> = {
+  stale: 0,
+  aging: 1,
+  archived: 2,
+  active: 3,
+  none: 4,
 };
 
 export interface ReportOptions {
   cancelled?: boolean;
   total?: number;
   now?: Date;
-}
-
-export async function generateMarkdownReport(
-  results: readonly RepoRecord[],
-  errors: readonly ErrorRecord[],
-  path: string,
-  options: ReportOptions = {},
-): Promise<void> {
-  await writeTextAtomic(
-    path,
-    renderMarkdownReport(results, errors, options),
-    0o644,
-  );
 }
 
 export function renderMarkdownReport(
@@ -47,7 +33,8 @@ export function renderMarkdownReport(
   const now = options.now ?? new Date();
   const ordered = [...results].sort((a, b) => {
     const categoryOrder =
-      STATUS_ORDER[bucket(a, now)] - STATUS_ORDER[bucket(b, now)];
+      STATUS_ORDER[bucket(a, now) ?? "none"] -
+      STATUS_ORDER[bucket(b, now) ?? "none"];
     return (
       categoryOrder ||
       (a.date?.getTime() ?? Number.MIN_SAFE_INTEGER) -
@@ -58,7 +45,7 @@ export function renderMarkdownReport(
   const lines = [
     "# Repository Freshness\n",
     `_${utcMinute(now)} UTC | ${summary.total} repositories in report_`,
-    `**${summary.healthLabel}** - ${percent(summary.ratio)} of live repos were updated within the past year (${summary.fresh} of ${summary.live}).\n`,
+    `**${summary.healthLabel}** - ${percent(summary.ratio)} of live repos were updated updated within the past year (${summary.fresh} of ${summary.live}).\n`,
     "| Status | Range | Count | Share |",
     "|:--|:--|--:|--:|",
   ];
@@ -84,7 +71,7 @@ export function renderMarkdownReport(
   lines.push(
     `${facts.join(" | ")}\n`,
     "## Repositories\n",
-    `Grouped by status: Old, Archived, Stale, Aging, Active, then Unknown; oldest first within each status. ${summary.totalOk} of ${summary.total} reachable.\n`,
+    `Grouped by status: Stale, Aging, Archived, Active, then no date; oldest first within each status. ${summary.totalOk} of ${summary.total} reachable.\n`,
     "| # | Repository | Last push | Age | Stars | Status |",
     "|--:|:--|:--|--:|--:|:--|",
   );
@@ -92,7 +79,7 @@ export function renderMarkdownReport(
     const days = ageDays(record, now);
     const date = record.date;
     lines.push(
-      `| ${index + 1} | [${record.name}](${record.url}) | ${date === null ? "n/a" : utcDate(date)} | ${days === null ? "-" : ageString(days)} | ${formatInteger(record.stars)} | ${statusLabel(days, record.archived)} |`,
+      `| ${index + 1} | [${record.name}](${record.url}) | ${date === null ? "n/a" : utcDate(date)} | ${days === null ? "-" : ageString(days)} | ${formatInteger(record.stars)} | ${statusLabel(days, record.archived) ?? "-"} |`,
     );
   });
   lines.push("");
@@ -122,7 +109,7 @@ export function renderMarkdownReport(
   }
   lines.push(
     "---",
-    `<sub>Repo Freshness Checker v${VERSION} | buckets by age of last push: Active &lt;1 yr | Aging 1-3 yrs | Old 3-5 yrs | Stale &gt;5 yrs | Archived | Unknown</sub>`,
+    `<sub>Repo Freshness Checker v${VERSION} | buckets by age of last push: Active &lt;1 yr | Aging 1-1.5 yrs | Stale 1.5+ yrs | Archived | No date</sub>`,
   );
   return `${lines.join("\n")}\n`;
 }

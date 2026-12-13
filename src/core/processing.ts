@@ -1,22 +1,24 @@
 import { errorMessage } from "./errors.ts";
-import {
-  rateLimitWait,
-  RateLimitCoordinator,
-  type GitHubClient,
-} from "./github.ts";
+import { rateLimitWait, RateLimitCoordinator } from "./github.ts";
 import type { Sleep } from "./time.ts";
 import type {
+  BatchResult,
   ErrorRecord,
+  GitHubClient,
+  ProcessResult,
   ProgressInfo,
   RateLimitInfo,
-  RepoRecord,
+  RepoFailure,
+  RepoInfo,
   RepoPair,
-  ProcessResult,
+  RepoRecord,
+  ResponseMeta,
 } from "./types.ts";
 
 export interface ProcessOptions {
   readonly client: GitHubClient;
-  readonly maxWorkers: number;
+  /** Repositories per request. */
+  readonly batchSize: number;
   readonly maxRetries: number;
   readonly sleep: Sleep;
   readonly now: () => number;
@@ -26,156 +28,214 @@ export interface ProcessOptions {
   readonly initialRate: RateLimitInfo | null;
 }
 
-type PairOutcome =
-  | { kind: "ok"; record: RepoRecord }
-  | { kind: "error"; record: ErrorRecord }
-  | { kind: "cancelled" };
+/** Batches in flight at once; each is one GraphQL request. */
+export const CONCURRENT_BATCHES = 5;
+
+const emptyMeta: ResponseMeta = {
+  retryAfter: null,
+  rateLimitLimit: null,
+  rateLimitRemaining: null,
+  rateLimitReset: null,
+};
+
+const nameOf = (pair: RepoPair): string => `${pair.owner}/${pair.repo}`;
+const urlOf = (pair: RepoPair): string => `https://github.com/${nameOf(pair)}`;
+
+/** Error text once retries are spent. */
+const exhausted = (info: RepoFailure): string =>
+  info.retry?.kind === "rate-limit"
+    ? "Rate-limited (retries exhausted)"
+    : `${info.error} (retries exhausted)`;
+
+function backoff(
+  info: RepoFailure,
+  attempt: number,
+  nowMs: number,
+): { wait: number; label: string } {
+  if (info.retry?.kind !== "rate-limit")
+    return { wait: Math.min(60, 2 ** (attempt + 1)), label: info.error };
+  return {
+    wait: rateLimitWait(info.retry.limit, info.meta, attempt, nowMs / 1000),
+    label: "Rate-limited",
+  };
+}
 
 /**
- * Check repositories with a bounded worker pool over one shared iterator.
+ * Check repositories in batches, one request per batch, several in flight.
  *
- * Lossless invariant: discovered = results + errors + unprocessed. Worker
- * exceptions become ErrorRecords so one bad repository cannot end the run.
+ * Lossless invariant: discovered = results + errors + unprocessed. Only a
+ * repository whose failure is retryable is sent again, and only it: successes
+ * and final errors keep their place and are never repeated. On cancellation,
+ * completed results are kept and everything else stays unprocessed.
  */
 export async function processRepos(
   repos: readonly RepoPair[],
   options: ProcessOptions,
 ): Promise<ProcessResult> {
-  const { client, maxRetries, sleep: sleeper, now } = options;
+  const { client, maxRetries, sleep: sleeper, now, batchSize } = options;
   const signal = options.signal;
   const onLog = options.onLog;
   const onProgress = options.onProgress;
+  const aborted = (): boolean => signal !== null && signal.aborted;
   const coordinator = new RateLimitCoordinator(signal, sleeper, now);
-  if (options.initialRate !== null)
-    coordinator.setInitial(
-      options.initialRate.remaining,
-      options.initialRate.resetTs,
-    );
-  const total = repos.length;
-  if (total === 0)
-    return {
-      results: [],
-      errors: [],
-      cancelled: signal !== null && signal.aborted,
-      unprocessed: 0,
-    };
+  if (options.initialRate !== null) coordinator.setInitial(options.initialRate);
 
+  const total = repos.length;
   const results: RepoRecord[] = [];
   const errors: ErrorRecord[] = [];
-  const queue = repos.values();
-  let processed = 0;
+  if (total === 0)
+    return { results, errors, cancelled: aborted(), unprocessed: 0 };
+
+  const size = Math.max(1, Math.trunc(batchSize));
+  const batches: RepoPair[][] = [];
+  for (let index = 0; index < total; index += size)
+    batches.push(repos.slice(index, index + size));
+
   const started = performance.now();
+  let processed = 0;
+  let succeeded = 0;
+  let batchesDone = 0;
+  let inFlight = 0;
+  // Outcomes per batch, so the final order follows discovery order even
+  // though batches complete out of order.
+  const outcomes: Array<Array<RepoInfo | undefined> | undefined> = new Array(
+    batches.length,
+  );
 
-  const checkOne = async (pair: RepoPair): Promise<PairOutcome> => {
-    const name = `${pair.owner}/${pair.repo}`;
-    const url = `https://github.com/${name}`;
-    const sources = [...pair.sources];
-    for (let attempt = 0; ; attempt += 1) {
-      if (signal !== null && signal.aborted) return { kind: "cancelled" };
-
-      await coordinator.waitUntilReset(onLog);
-      if (signal !== null && signal.aborted) return { kind: "cancelled" };
-
-      const info = await client.fetchRepo(pair.owner, pair.repo, signal);
-      coordinator.noteResponse(info.meta);
-
-      if (info.ok)
-        return {
-          kind: "ok",
-          record: {
-            name,
-            url,
-            date: info.pushedAt,
-            archived: info.archived,
-            stars: info.stars,
-            sources,
-          },
-        };
-
-      if (!info.retry)
-        return { kind: "error", record: { name, url, error: info.error } };
-      if (attempt >= maxRetries)
-        return {
-          kind: "error",
-          record: {
-            name,
-            url,
-            error:
-              info.retry.kind === "rate-limit"
-                ? "Rate-limited (retries exhausted)"
-                : `${info.error} (retries exhausted)`,
-          },
-        };
-      const wait =
-        info.retry.kind === "rate-limit"
-          ? rateLimitWait(info.retry.limit, info.meta, attempt, now() / 1000)
-          : Math.min(60, 2 ** (attempt + 1));
-      onLog(
-        info.retry.kind === "rate-limit"
-          ? `Rate-limited - waiting ${Math.round(wait)}s ...`
-          : `${info.error} - retrying in ${Math.round(wait)}s ...`,
-      );
-      await sleeper(wait, signal);
-    }
+  const settle = (index: number, infos: Array<RepoInfo | undefined>): void => {
+    outcomes[index] = infos;
+    const checked = infos.filter((info) => info !== undefined);
+    processed += checked.length;
+    succeeded += checked.filter((info) => info.ok).length;
+    batchesDone += 1;
+    const elapsed = (performance.now() - started) / 1000;
+    const rate = elapsed > 0 ? processed / elapsed : 0;
+    onProgress({
+      cur: processed,
+      total,
+      eta: rate > 0 ? (total - processed) / rate : 0,
+      rate,
+      ok: succeeded,
+      batchesDone,
+      batchesTotal: batches.length,
+      inFlight,
+    });
   };
 
-  const worker = async (): Promise<void> => {
-    for (const pair of queue) {
-      if (signal !== null && signal.aborted) return;
-      let outcome: PairOutcome;
+  /**
+   * Check one batch. A repository that failed retryably is sent again alone,
+   * at its original position. Entries left undefined were never checked.
+   */
+  const checkBatch = async (
+    batch: readonly RepoPair[],
+  ): Promise<Array<RepoInfo | undefined>> => {
+    const infos: Array<RepoInfo | undefined> = batch.map(() => undefined);
+    // `retries` is per repository, so a shared batch failure spends none of
+    // a repository's own retry budget unless it is what failed.
+    let pending = batch.map((pair, index) => ({ index, pair, retries: 0 }));
+    while (pending.length > 0) {
+      if (aborted()) return infos;
+      await coordinator.waitUntilReset(onLog);
+      if (aborted()) return infos;
+
+      let result: BatchResult;
       try {
-        outcome = await checkOne(pair);
+        result = await client.fetchBatch(
+          pending.map((item) => item.pair),
+          signal,
+        );
       } catch (error) {
-        outcome = {
-          kind: "error",
-          record: {
-            name: `${pair.owner}/${pair.repo}`,
-            url: `https://github.com/${pair.owner}/${pair.repo}`,
-            error: `Worker error: ${errorMessage(error)}`,
-          },
+        const message = `Worker error: ${errorMessage(error)}`;
+        result = {
+          infos: pending.map(() => ({
+            ok: false,
+            error: message,
+            meta: emptyMeta,
+            retry: undefined,
+          })),
+          meta: emptyMeta,
         };
       }
-      if (outcome.kind === "cancelled") return;
-      if (outcome.kind === "ok") results.push(outcome.record);
-      else errors.push(outcome.record);
-      processed += 1;
-      const elapsed = (performance.now() - started) / 1000;
-      const rate = elapsed > 0 ? processed / elapsed : 0;
-      onProgress({
-        cur: processed,
-        total,
-        eta: rate > 0 ? (total - processed) / rate : 0,
-        rate,
-      });
+      coordinator.noteResponse(result.meta);
+
+      if (aborted()) {
+        // A cancelled request is not a failed repository: only real results
+        // from this response are kept.
+        for (const [offset, item] of pending.entries()) {
+          const info = result.infos[offset];
+          if (info?.ok) infos[item.index] = info;
+        }
+        return infos;
+      }
+
+      const retrying: typeof pending = [];
+      let delay: { info: RepoFailure; retries: number } | undefined;
+      for (const [offset, item] of pending.entries()) {
+        const info = result.infos[offset];
+        if (info === undefined) continue;
+        infos[item.index] = info;
+        if (!info.ok && info.retry && item.retries < maxRetries) {
+          // Not final yet: until the retry is answered, it is unprocessed. A
+          // cancellation during the wait must not record it as failed.
+          infos[item.index] = undefined;
+          retrying.push({ ...item, retries: item.retries + 1 });
+          delay ??= { info, retries: item.retries };
+        }
+      }
+      if (delay === undefined) break;
+      pending = retrying;
+      const { wait, label } = backoff(delay.info, delay.retries, now());
+      onLog(`${label} - waiting ${Math.round(wait)}s ...`);
+      await sleeper(wait, signal);
     }
+    return infos;
   };
 
-  const workers = Array.from(
-    { length: Math.max(1, Math.min(Math.trunc(options.maxWorkers), total)) },
-    () => worker(),
+  // Batches run a few at a time: each is one request, so parallelism is
+  // in-flight requests rather than per-repository workers.
+  let next = 0;
+  const lane = async (): Promise<void> => {
+    while (next < batches.length && !aborted()) {
+      const index = next;
+      next += 1;
+      inFlight += 1;
+      const infos = await checkBatch(batches[index] ?? []);
+      inFlight -= 1;
+      settle(index, infos);
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(CONCURRENT_BATCHES, batches.length) }, lane),
   );
-  await Promise.all(workers);
 
-  // Deterministic report order: the order the repositories were discovered.
-  const order = new Map<string, number>();
-  repos.forEach((pair, index) =>
-    order.set(`${pair.owner}/${pair.repo}`.toLowerCase(), index),
-  );
-  results.sort(
-    (a: RepoRecord, b: RepoRecord): number =>
-      (order.get(a.name.toLowerCase()) ?? 0) -
-      (order.get(b.name.toLowerCase()) ?? 0),
-  );
-  errors.sort(
-    (a: ErrorRecord, b: ErrorRecord): number =>
-      (order.get(a.name.toLowerCase()) ?? 0) -
-      (order.get(b.name.toLowerCase()) ?? 0),
-  );
+  batches.forEach((batch, index) => {
+    const infos = outcomes[index];
+    batch.forEach((pair, offset) => {
+      const info = infos?.[offset];
+      if (info === undefined) return;
+      if (info.ok) {
+        results.push({
+          name: nameOf(pair),
+          url: urlOf(pair),
+          date: info.pushedAt,
+          archived: info.archived,
+          stars: info.stars,
+          sources: [...pair.sources],
+        });
+      } else {
+        errors.push({
+          name: nameOf(pair),
+          url: urlOf(pair),
+          error: info.retry ? exhausted(info) : info.error,
+        });
+      }
+    });
+  });
 
   return {
     results,
     errors,
-    cancelled: signal !== null && signal.aborted,
+    cancelled: aborted(),
     unprocessed: total - processed,
   };
 }

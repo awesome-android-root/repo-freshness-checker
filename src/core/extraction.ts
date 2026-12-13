@@ -1,6 +1,3 @@
-import { readdir, readFile, stat } from "node:fs/promises";
-import { join } from "node:path";
-import { errorMessage } from "./errors.ts";
 import type { RepoPair } from "./types.ts";
 
 const GITHUB_URL =
@@ -71,86 +68,35 @@ export function parseRepos(contents: string): RepoPair[] {
   return dedupeRepos(output);
 }
 
+/** One Markdown document as text plus the name it is reported under. */
+export interface MarkdownDocument {
+  /** Display/source identifier: a file path for the CLI, a name in the browser. */
+  source: string;
+  text: string;
+}
+
+/**
+ * Parse a deterministic list of documents and attribute every repository to
+ * the document(s) it appeared in. Discovery order is preserved, so the first
+ * document always wins the first-seen casing of a repository.
+ */
+export function extractPairs(
+  documents: readonly MarkdownDocument[],
+): RepoPair[] {
+  const parsed: RepoPair[] = [];
+  for (const document of documents) {
+    for (const pair of parseRepos(document.text)) {
+      parsed.push({
+        owner: pair.owner,
+        repo: pair.repo,
+        sources: [document.source],
+      });
+    }
+  }
+  return dedupeRepos(parsed);
+}
+
 export interface ExtractResult {
   repos: RepoPair[];
   problems: string[];
-}
-
-/** Parse a list of files, tracking the source file of each repository. */
-export async function extractRepos(
-  filepaths: readonly string[],
-): Promise<ExtractResult> {
-  const problems: string[] = [];
-  const parsed: RepoPair[][] = await Promise.all(
-    filepaths.map(async (filepath): Promise<RepoPair[]> => {
-      let contents: string;
-      try {
-        contents = await readFile(filepath, "utf8");
-      } catch (error) {
-        problems.push(`Cannot read ${filepath} (${errorMessage(error)})`);
-        return [];
-      }
-      return parseRepos(contents).map((pair): RepoPair => ({
-        owner: pair.owner,
-        repo: pair.repo,
-        sources: [filepath],
-      }));
-    }),
-  );
-  return { repos: dedupeRepos(parsed.flat()), problems };
-}
-
-/** Recursively find Markdown files, skipping hidden files and directories. */
-export async function findMarkdownFiles(folder: string): Promise<string[]> {
-  const output: string[] = [];
-  const walk = async (directory: string): Promise<void> => {
-    let entries;
-    try {
-      entries = await readdir(directory, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    entries.sort((a, b) => a.name.localeCompare(b.name));
-    for (const entry of entries) {
-      if (entry.name.startsWith(".")) continue;
-      const path = join(directory, entry.name);
-      if (entry.isDirectory()) await walk(path);
-      else if (entry.isFile() && entry.name.toLowerCase().endsWith(".md"))
-        output.push(path);
-    }
-  };
-  await walk(folder);
-  return output.sort();
-}
-
-/** Expand input paths into concrete Markdown files, deduplicated. */
-export async function expandInputPaths(
-  paths: readonly string[],
-): Promise<{ files: string[]; problems: string[] }> {
-  const problems: string[] = [];
-  const expanded: string[] = [];
-  const seen = new Set<string>();
-  const push = (path: string): void => {
-    if (!seen.has(path)) {
-      seen.add(path);
-      expanded.push(path);
-    }
-  };
-  for (const path of paths) {
-    let info;
-    try {
-      info = await stat(path);
-    } catch (error) {
-      problems.push(`Cannot access input ${path} (${errorMessage(error)})`);
-      continue;
-    }
-    if (info.isDirectory()) {
-      for (const file of await findMarkdownFiles(path)) push(file);
-    } else if (info.isFile()) {
-      push(path);
-    } else {
-      problems.push(`Skipping ${path} (not a file or directory)`);
-    }
-  }
-  return { files: expanded, problems };
 }

@@ -1,7 +1,7 @@
-export type StatusKey =
-  "active" | "aging" | "old" | "stale" | "archived" | "unknown";
+/** Health categories for repositories with a known last update, plus archived. */
+export type StatusKey = "active" | "aging" | "stale" | "archived";
 export type DisplayStatus =
-  "Active" | "Aging" | "Old" | "Stale" | "Archived" | "Unknown" | "Unreachable";
+  "Active" | "Aging" | "Stale" | "Archived" | "Unreachable";
 export type ReportFormat = "md" | "html" | "both";
 export type HealthLabel =
   "Excellent" | "Fair" | "Poor" | "Critical" | "No data";
@@ -84,11 +84,56 @@ export interface RepoFailure {
 
 export type RepoInfo = RepoSuccess | RepoFailure;
 
+/** One alias inside a batched GraphQL query. */
+export interface RepoQuery {
+  owner: string;
+  repo: string;
+}
+
+export interface BatchRequest {
+  /** Repositories to ask about, up to MAX_BATCH. */
+  repos: readonly RepoQuery[];
+  /**
+   * Continuation cursor when a previous batch hit the secondary rate limit or
+   * a transient failure and the caller wants to retry.
+   */
+  attempt: number;
+}
+
+/**
+ * Outcome of one GraphQL round trip, one entry per requested repository and in
+ * the same order. A batch fails as a whole only when the request itself failed;
+ * a repository missing from GitHub is an ordinary error entry.
+ */
+export interface BatchResult {
+  infos: RepoInfo[];
+  meta: ResponseMeta;
+}
+
+export interface GitHubClient {
+  readonly checkToken: (
+    token: string,
+    signal?: AbortSignal | null,
+  ) => Promise<TokenInfo>;
+  /** Check up to MAX_BATCH repositories in one request. */
+  readonly fetchBatch: (
+    repos: readonly RepoQuery[],
+    signal?: AbortSignal | null,
+  ) => Promise<BatchResult>;
+}
+
 export interface ProgressInfo {
+  /** Repositories with an outcome (success or error). */
   cur: number;
   total: number;
   eta: number;
   rate: number;
+  /** Of `cur`, how many were checked successfully. */
+  ok: number;
+  batchesDone: number;
+  batchesTotal: number;
+  /** Requests currently in flight. */
+  inFlight: number;
 }
 
 export interface ProcessResult {
@@ -113,9 +158,4 @@ export interface Summary {
   ratio: number;
   healthLabel: HealthLabel;
   errorKinds: Record<string, number>;
-}
-
-export interface ConfigPaths {
-  directory: string;
-  token: string;
 }
