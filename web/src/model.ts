@@ -138,10 +138,10 @@ export const bytesLabel = (bytes: number): string =>
       : `${(bytes / 1_000_000).toFixed(1)} MB`;
 
 export const pct = (part: number, whole: number): string =>
-  whole > 0 ? `${Math.round((part / whole) * 100)}%` : "—";
+  whole > 0 ? `${Math.round((part / whole) * 100)}%` : "n/a";
 
 export function duration(seconds: number): string {
-  if (!(seconds > 0)) return "—";
+  if (!(seconds > 0)) return "n/a";
   const m = Math.round(seconds / 60);
   return seconds < 60
     ? `${Math.round(seconds)}s`
@@ -155,7 +155,7 @@ export const rate = (perSecond: number): string =>
     ? `${perSecond.toFixed(1)}/s`
     : perSecond > 0
       ? `${Math.round(perSecond * 60)}/min`
-      : "—";
+      : "n/a";
 
 const at = (ts: number): string =>
   new Date(ts * 1000).toLocaleTimeString([], {

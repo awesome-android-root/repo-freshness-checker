@@ -124,6 +124,13 @@ export function App() {
   const running = scan.scan.kind === "running";
   const done = scan.scan.kind === "done" ? scan.scan : null;
   const setup = scan.scan.kind === "idle" || scan.scan.kind === "failed";
+  // After a scan starts, Import and Files collapse into one summary row so the
+  // results are the main view. "Edit" expands the row back.
+  const scanActive = running || done !== null;
+  const [showImport, setShowImport] = useState(true);
+  useEffect(() => {
+    setShowImport(!scanActive);
+  }, [scanActive]);
 
   // The current view of the results table, reported by the table itself.
   // Downloads use it, so a filtered or searched table exports what is shown.
@@ -152,7 +159,7 @@ export function App() {
     },
   ];
   const next = running
-    ? "Scanning — cancel anytime; completed results are kept."
+    ? "Scanning. Cancel anytime; completed results are kept."
     : done
       ? "Explore the results or download a report."
       : !hasDocs
@@ -202,22 +209,36 @@ export function App() {
       <main className="mx-auto max-w-[1180px] space-y-3 px-4 py-4 sm:px-6">
         {online ? null : (
           <Note tone="warn">
-            Offline — scanning needs a connection to GitHub.
+            Offline. Scanning needs a connection to GitHub.
           </Note>
         )}
         <Stepper stages={stages} next={next} />
-        <div className="grid gap-3 lg:grid-cols-2">
-          <ImportStep
-            disabled={running}
-            onFiles={(files) => void ingest(files)}
-          />
-          <PreviewStep
-            preview={model}
-            disabled={running}
-            onRemove={removeDocs}
-            onClear={() => setImported({ docs: [], problems: [] })}
-          />
-        </div>
+        {scanActive && !showImport ? (
+          <div className="panel" aria-label="Imported files">
+            <div className="flex flex-wrap items-center gap-2 px-3.5 py-2">
+              <p className="t-meta mr-auto">
+                <span className="mono">{model.docs.length}</span> files ·{" "}
+                <span className="mono">{model.repos.length}</span> repos
+              </p>
+              <Button variant="ghost" size="sm" onClick={() => setShowImport(true)}>
+                Edit
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div className="grid gap-3 lg:grid-cols-2">
+            <ImportStep
+              disabled={running}
+              onFiles={(files) => void ingest(files)}
+            />
+            <PreviewStep
+              preview={model}
+              disabled={running}
+              onRemove={removeDocs}
+              onClear={() => setImported({ docs: [], problems: [] })}
+            />
+          </div>
+        )}
 
         {setup ? (
           <SetupStep

@@ -1,15 +1,11 @@
 import { Copy, ExternalLink, Search, X } from "lucide-preact";
 import { useEffect, useState } from "preact/hooks";
-import {
-  ageDays,
-  bucket,
-  STATUS_BUCKETS,
-} from "../../src/core/classification.ts";
+import { ageDays, bucket } from "../../src/core/classification.ts";
 import type { RepoRecord, StatusKey } from "../../src/core/types.ts";
 import { Button, Empty, Input, Badge, factOf, type Fact } from "./ui.tsx";
 
 type SortKey = "name" | "pushed" | "age" | "stars" | "status";
-type Filter = "all" | StatusKey;
+export type Filter = "all" | StatusKey | "unreachable";
 
 /** Stale first, then aging, archived, active, and no date last. */
 const RANK: Record<StatusKey | "none", number> = {
@@ -44,15 +40,19 @@ const COLUMNS: ReadonlyArray<readonly [SortKey, string, string]> = [
 export function RepoTable({
   results,
   now,
+  filter,
+  onFilter,
   onView,
 }: {
   results: readonly RepoRecord[];
   now: Date;
+  /** The status filter shared with the results summary cards. */
+  filter: Filter;
+  onFilter: (filter: Filter) => void;
   /** Reports the rows currently shown, after filter, search and sort. */
   onView?: (rows: readonly RepoRecord[]) => void;
 }) {
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<Filter>("all");
   // Stale first: the order a maintainer usually wants to act on.
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({
     key: "status",
@@ -62,7 +62,7 @@ export function RepoTable({
   const [copied, setCopied] = useState<string | null>(null);
 
   const needle = query.trim().toLowerCase();
-  const rows = results
+  const rows = filter === "unreachable" ? [] : results
     .filter((record) => filter === "all" || bucket(record, now) === filter)
     .filter(
       (record) =>
@@ -109,43 +109,12 @@ export function RepoTable({
               onInput={(event) => setQuery(event.currentTarget.value)}
             />
           </div>
-          <div className="chips" role="group" aria-label="Filter by status">
-            {(
-              [
-                ["all", "All", results.length],
-                ...STATUS_BUCKETS.map(
-                  ([key, label]) => [key, label, 0] as const,
-                ),
-              ] as ReadonlyArray<readonly [Filter, string, number]>
-            ).map(([key, label]) => {
-              const count =
-                key === "all"
-                  ? results.length
-                  : results.filter((record) => bucket(record, now) === key)
-                      .length;
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  aria-pressed={filter === key}
-                  data-active={filter === key}
-                  onClick={() => setFilter(key)}
-                  disabled={key !== "all" && count === 0}
-                >
-                  {label}
-                  <span className="mono">
-                    {count || label === "All" ? count : ""}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
           {query || filter !== "all" ? (
             <Button
               size="sm"
               onClick={() => {
                 setQuery("");
-                setFilter("all");
+                onFilter("all");
               }}
             >
               <X size={13} aria-hidden="true" />
@@ -197,9 +166,11 @@ export function RepoTable({
         </ul>
         {rows.length === 0 ? (
           <Empty>
-            {results.length === 0
-              ? "No reachable repositories in this run."
-              : "No repositories match the current search and filters."}
+            {filter === "unreachable"
+              ? "No reachable repositories for this filter. Unreachable repositories are listed below."
+              : results.length === 0
+                ? "No reachable repositories in this run."
+                : "No repositories match the current search and filter."}
           </Empty>
         ) : null}
 
@@ -249,24 +220,24 @@ export function RepoTable({
             <tbody>
               {rows.map((record) => {
                 const fact = factOf(record, now);
+                const selected = open === record.name;
                 return (
                   <tr
                     key={record.name}
-                    data-selected={open === record.name}
-                    onClick={() =>
-                      setOpen(open === record.name ? null : record.name)
-                    }
+                    data-selected={selected}
+                    aria-expanded={selected}
+                    aria-label={`Details for ${fact.name}`}
+                    tabIndex={0}
+                    onClick={() => setOpen(selected ? null : record.name)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        setOpen(selected ? null : record.name);
+                      }
+                    }}
                   >
                     <td>
-                      <button
-                        type="button"
-                        className="mono row-title"
-                        onClick={() =>
-                          setOpen(open === record.name ? null : record.name)
-                        }
-                      >
-                        {fact.name}
-                      </button>
+                      <span className="mono row-title">{fact.name}</span>
                     </td>
                     <td className="mono dim" title={fact.pushedTitle}>
                       {fact.pushed}

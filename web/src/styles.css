@@ -9,7 +9,7 @@
   --line-strong: #cfcfc8;
   --ink: #1a1b1d;
   --ink-dim: #565a62;
-  --ink-faint: #868a92;
+  --ink-faint: #5f646b;
   --accent: #2f4fbf;
   --accent-ink: #fff;
   --active: #2c7a4f;
@@ -36,7 +36,7 @@
   --line-strong: #3a4047;
   --ink: #d9dce1;
   --ink-dim: #a1a7b0;
-  --ink-faint: #767d87;
+  --ink-faint: #8a92a0;
   --accent: #7f9cf5;
   --accent-ink: #101216;
   --active: #6ec08b;
@@ -106,19 +106,15 @@
   }
   .panel-head {
     display: flex;
-    align-items: baseline;
-    gap: 10px;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 10px;
     padding: 11px 14px;
     border-bottom: 1px solid var(--line);
   }
   .panel-title {
     font-size: 13px;
     font-weight: 600;
-  }
-  .panel-step {
-    font-family: var(--font-mono);
-    font-size: 11px;
-    color: var(--ink-faint);
   }
   .panel-body {
     padding: 14px;
@@ -137,13 +133,6 @@
       position: sticky;
       top: 12px;
     }
-  }
-  .footer {
-    margin-top: 8px;
-    padding-top: 12px;
-    border-top: 1px solid var(--line);
-    font-size: 11.5px;
-    color: var(--ink-faint);
   }
 
   /* ── controls ─────────────────────────────────────────────── */
@@ -291,6 +280,10 @@
     background: color-mix(in srgb, var(--accent) 10%, var(--surface));
     box-shadow: inset 2px 0 0 var(--accent);
   }
+  .data-table tbody tr:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
   .repo-cards {
     display: block;
     margin: 0;
@@ -365,16 +358,9 @@
     opacity: 0.7;
   }
   .row-title {
-    background: none;
-    border: 0;
-    padding: 0;
-    cursor: pointer;
     text-align: left;
     font-size: 12.5px;
     color: var(--ink);
-  }
-  .row-title:hover {
-    text-decoration: underline;
   }
 
   /* ── status + notices ─────────────────────────────────────── */
@@ -414,22 +400,6 @@
   }
 
   /* ── data blocks ──────────────────────────────────────────── */
-  .tile-label {
-    font-size: 11px;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color: var(--ink-faint);
-  }
-  .tile-value {
-    font-family: var(--font-mono);
-    font-size: 16px;
-    line-height: 1.3;
-  }
-  .tile-note {
-    display: block;
-    font-size: 11px;
-    color: var(--ink-faint);
-  }
   .scroll-list {
     max-height: 240px;
     overflow-y: auto;
@@ -516,6 +486,138 @@
     transition-duration: 0.01ms !important;
   }
 }
+/* Touch targets: at least 40px on coarse-pointer screens. */
+@media (pointer: coarse) {
+  .btn {
+    height: 42px;
+  }
+  .btn-sm {
+    height: 40px;
+  }
+  .field {
+    height: 42px;
+  }
+  .chips button {
+    height: 40px;
+  }
+  .stat-filter {
+    height: 40px;
+  }
+  .dl-menu summary {
+    height: 40px;
+  }
+  .repo-cards button {
+    min-height: 40px;
+  }
+  .scroll-list li button {
+    height: 40px;
+    min-width: 40px;
+  }
+}
+
+/* Counts as filters: one control per status, legend beside the count. */
+.stat-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--ink-dim);
+  font: 500 12px var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.stat-filter:hover:not(:disabled) {
+  background: var(--raised);
+}
+.stat-filter[aria-pressed="true"] {
+  background: var(--raised);
+  border-color: var(--ink-faint);
+  color: var(--ink);
+}
+.stat-filter:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+.stat-filter .stat-range {
+  color: var(--ink-faint);
+  font-size: 11px;
+}
+.stat-filter .stat-count {
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+
+.advanced {
+  position: relative;
+}
+.advanced > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 2px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-dim);
+  list-style: none;
+}
+.advanced > summary::-webkit-details-marker {
+  display: none;
+}
+.advanced > summary::marker {
+  content: none;
+}
+.advanced[open] > summary {
+  color: var(--ink);
+}
+.dl-menu {
+  position: relative;
+}
+.dl-menu > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  cursor: pointer;
+  font: 500 12px var(--font-sans);
+  list-style: none;
+}
+.dl-menu > summary::-webkit-details-marker {
+  display: none;
+}
+.dl-menu[open] > summary {
+  background: var(--raised);
+}
+.dl-menu-body {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 150px;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.14);
+}
+.dl-menu-body .btn {
+  justify-content: flex-start;
+  width: 100%;
+}
+
 @media (max-width: 640px) {
   .detail {
     width: auto;
