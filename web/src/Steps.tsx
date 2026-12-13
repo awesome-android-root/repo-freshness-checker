@@ -1,4 +1,5 @@
 import {
+  ChevronDown,
   CircleStop,
   Download,
   FileText,
@@ -8,15 +9,11 @@ import {
   Trash2,
   TriangleAlert,
   Upload,
+  X,
 } from "lucide-preact";
 import { useRef, useState } from "preact/hooks";
 import type { TargetedDragEvent, TargetedEvent } from "preact";
-import {
-  DEFAULT_BATCH,
-  MAX_RETRIES,
-  MAX_BATCH,
-  MIN_BATCH,
-} from "../../src/constants.ts";
+import { MAX_BATCH, MIN_BATCH } from "../../src/constants.ts";
 import { formatInteger } from "../../src/core/format.ts";
 import { errorGroup, type ErrorGroup } from "../../src/core/errors.ts";
 import { summarize } from "../../src/core/classification.ts";
@@ -35,8 +32,8 @@ import {
   type Preview,
 } from "./model.ts";
 import type { LogEvent, Scan } from "./useScan.ts";
-import { RepoTable } from "./Table.tsx";
-import { Button, Card, Input, Note, Tile, facets, toneOf } from "./ui.tsx";
+import { RepoTable, type Filter } from "./Table.tsx";
+import { Button, Card, Input, Note, facets, toneOf } from "./ui.tsx";
 
 const MARKDOWN_ACCEPT = ".md";
 const clock = new Intl.DateTimeFormat(undefined, { timeStyle: "medium" });
@@ -57,11 +54,7 @@ const GROUP_ORDER: readonly ErrorGroup[] = [
   "other",
 ];
 
-/** Import: files, drag and drop, folder picker with a graceful fallback. */
-/**
- * Select Markdown files. Choosing files imports them immediately: there is no
- * separate upload step, and anything that is not `.md` is ignored with a note.
- */
+/** Select Markdown files. Choosing files imports them immediately. */
 export function ImportStep({
   onFiles,
   disabled,
@@ -85,7 +78,7 @@ export function ImportStep({
   };
 
   return (
-    <Card step="01" title="Import Markdown">
+    <Card title="Import">
       <div
         onDragOver={(event) => {
           event.preventDefault();
@@ -106,10 +99,7 @@ export function ImportStep({
           <FileText size={14} aria-hidden="true" />
           Select files
         </Button>
-        <p className="hint">
-          Select several at once with Ctrl, Cmd or Shift. Only .md files are
-          imported.
-        </p>
+        <p className="hint">Only .md files are imported.</p>
       </div>
       <input
         ref={input}
@@ -140,7 +130,7 @@ export function PreviewStep({
   onRemove: (ids: readonly string[]) => void;
   disabled: boolean;
 }) {
-  const { docs, repos, problems, matched } = preview;
+  const { docs, repos, problems } = preview;
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   // Only files that are still loaded can be selected, so a removed file cannot
   // be removed twice.
@@ -164,7 +154,6 @@ export function PreviewStep({
 
   return (
     <Card
-      step="02"
       title="Files"
       aside={
         docs.length ? (
@@ -190,9 +179,8 @@ export function PreviewStep({
           <div className="flex flex-wrap items-center gap-2">
             <p className="t-meta mr-auto">
               <span className="mono">{docs.length}</span> files ·{" "}
-              <span className="mono">{bytesLabel(bytes)}</span> ·{" "}
-              <span className="mono">{repos.length}</span> unique repositories ·{" "}
-              <span className="mono">{matched}</span> files matched
+              <span className="mono">{repos.length}</span> repos ·{" "}
+              <span className="mono">{bytesLabel(bytes)}</span>
             </p>
             <Button
               size="sm"
@@ -240,13 +228,10 @@ export function PreviewStep({
                     </span>
                   </label>
                   <span className="faint t-micro">
-                    {bytesLabel(doc.bytes)} ·{" "}
                     {links ? (
                       `${links} link${links === 1 ? "" : "s"}`
                     ) : (
-                      <span style={{ color: "var(--warn)" }}>
-                        no repository links
-                      </span>
+                      <span style={{ color: "var(--warn)" }}>no links</span>
                     )}
                   </span>
                   <Button
@@ -268,7 +253,7 @@ export function PreviewStep({
   );
 }
 
-/** Scan: token (optional), worker count, start. */
+/** Scan: token (optional), repositories per request, start. */
 export function SetupStep({
   count,
   token,
@@ -293,7 +278,7 @@ export function SetupStep({
   onStart: () => void;
 }) {
   return (
-    <Card step="03" title="Scan">
+    <Card title="Scan">
       <form
         className="flex flex-wrap items-end gap-3"
         onSubmit={(event) => {
@@ -318,39 +303,37 @@ export function SetupStep({
                 className="mono pl-8"
                 autoComplete="off"
                 spellcheck={false}
-                placeholder="ghp_… (public repos need no scopes)"
+                placeholder="ghp_…"
                 value={token}
                 onInput={(event) => onToken(event.currentTarget.value)}
               />
             </div>
             <div className="flex gap-2">
               <Button disabled={!token.trim() || checking} onClick={onCheck}>
-                {checking ? "Checking…" : "Validate"}
+                {checking ? "Checking…" : "Check token"}
               </Button>
               <Button
                 variant="ghost"
+                size="sm"
+                className="px-2"
                 disabled={!token && !tokenStatus}
                 onClick={onClearToken}
                 aria-label="Clear token"
               >
-                <Trash2 size={14} aria-hidden="true" />
+                <X size={14} aria-hidden="true" />
               </Button>
             </div>
           </div>
           <p className="hint mt-1">
-            Optional. Without a token GitHub allows 60 requests an hour; a token
-            allows 5,000. Create a{" "}
+            Public repos work without a token.{" "}
             <a
               href="https://github.com/settings/personal-access-tokens/new"
               target="_blank"
               rel="noreferrer"
               className="underline"
             >
-              fine-grained token
-            </a>{" "}
-            with <strong>no extra permissions</strong>: fine-grained tokens
-            already read public repositories. Memory only, never stored or
-            written to reports.
+              Create a token
+            </a>
           </p>
           {tokenStatus ? (
             <p
@@ -374,31 +357,34 @@ export function SetupStep({
           ) : null}
         </div>
 
-        <div className="w-full sm:w-auto">
-          <label className="label" htmlFor="batch">
-            Per request
-          </label>
-          <Input
-            id="batch"
-            type="number"
-            min={MIN_BATCH}
-            max={MAX_BATCH}
-            value={batchSize}
-            className="mono w-full sm:field-auto"
-            onInput={(event) => {
-              // An empty field is a transient state while retyping: keep the
-              // last valid value instead of clamping "" to the minimum.
-              const raw = event.currentTarget.value;
-              if (raw === "") return;
-              const next = Number(raw);
-              if (Number.isInteger(next))
-                onBatchSize(Math.min(MAX_BATCH, Math.max(MIN_BATCH, next)));
-            }}
-            onBlur={(event) => {
-              event.currentTarget.value = String(batchSize);
-            }}
-          />
-        </div>
+        <details className="advanced">
+          <summary className="label">Advanced</summary>
+          <div className="mt-2">
+            <label className="label" htmlFor="batch">
+              Repos per request
+            </label>
+            <Input
+              id="batch"
+              type="number"
+              min={MIN_BATCH}
+              max={MAX_BATCH}
+              value={batchSize}
+              className="mono field-auto w-full sm:w-auto"
+              onInput={(event) => {
+                // An empty field is a transient state while retyping: keep the
+                // last valid value instead of clamping "" to the minimum.
+                const raw = event.currentTarget.value;
+                if (raw === "") return;
+                const next = Number(raw);
+                if (Number.isInteger(next))
+                  onBatchSize(Math.min(MAX_BATCH, Math.max(MIN_BATCH, next)));
+              }}
+              onBlur={(event) => {
+                event.currentTarget.value = String(batchSize);
+              }}
+            />
+          </div>
+        </details>
 
         <Button
           variant="primary"
@@ -409,17 +395,21 @@ export function SetupStep({
           <Play size={14} aria-hidden="true" />
           Scan {count} repositor{count === 1 ? "y" : "ies"}
         </Button>
-        <p className="hint w-full">
-          Repositories checked per GraphQL request ({MIN_BATCH}–{MAX_BATCH},
-          default {DEFAULT_BATCH}). Fewer requests means fewer round trips;
-          every repository still gets {MAX_RETRIES} retries.
-        </p>
       </form>
+      {count > 60 && !token.trim() ? (
+        <div className="mt-3">
+          <Note tone="warn">
+            <strong>No token:</strong> {count} repos would cost {count} requests,
+            and anonymous access allows about 60 per hour. A token raises the
+            limit to 5,000 per hour and batches requests.
+          </Note>
+        </div>
+      ) : null}
     </Card>
   );
 }
 
-/** Progress from real engine callbacks — no timers, no invented percentages. */
+/** Progress from real engine callbacks. No timers, no invented counts. */
 export function ScanStep({
   scan,
   log,
@@ -457,9 +447,9 @@ export function ScanStep({
     if (total >= LARGE_SCAN) confirmDialog.current?.showModal();
     else onCancel();
   };
+  const eta = progress && progress.eta > 0 ? duration(progress.eta) : null;
   return (
     <Card
-      step="03"
       title={title}
       aside={
         scan.kind === "running" ? (
@@ -522,62 +512,55 @@ export function ScanStep({
               max={total || 1}
               aria-label="Repositories checked"
             />
-            <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <Tile
-                label="Checked"
-                value={`${checked} / ${total}`}
-                note={pct(checked, total)}
-              />
-              <Tile label="Successful" value={formatInteger(ok)} />
-              <Tile
-                label="Failed"
-                value={formatInteger(failed)}
-                note="checked, with an error"
-                alert={failed > 0}
-              />
-              {scan.kind === "done" ? (
-                <Tile
-                  label="Unprocessed"
-                  value={formatInteger(scan.result.unprocessed)}
-                  note="never checked"
-                  alert={scan.result.unprocessed > 0}
-                />
-              ) : (
-                <Tile
-                  label="Remaining"
-                  value={formatInteger(left)}
-                  note="not yet checked"
-                />
-              )}
-              <Tile
-                label="Rate"
-                value={rate(progress?.rate ?? 0)}
-                note={
-                  progress
-                    ? `batch ${progress.batchesDone} / ${progress.batchesTotal}`
-                    : undefined
-                }
-              />
-              <Tile
-                label="In flight"
-                value={String(progress?.inFlight ?? 0)}
-                note="requests"
-              />
-              <Tile
-                label="ETA"
-                value={
-                  progress && progress.eta > 0 ? duration(progress.eta) : "—"
-                }
-              />
-              <Tile
-                label="Batches"
-                value={
-                  progress
-                    ? `${progress.batchesDone} / ${progress.batchesTotal}`
-                    : "—"
-                }
-              />
-            </dl>
+            <p className="t-ui" role="status">
+              Checked <span className="mono">{formatInteger(checked)}</span> of{" "}
+              <span className="mono">{formatInteger(total)}</span>
+              <span aria-hidden="true"> · </span>
+              Failed{" "}
+              <span
+                className="mono"
+                style={failed > 0 ? { color: "var(--danger)" } : undefined}
+              >
+                {formatInteger(failed)}
+              </span>
+              {eta ? (
+                <>
+                  <span aria-hidden="true"> · </span>
+                  ETA <span className="mono">{eta}</span>
+                </>
+              ) : null}
+            </p>
+            {log.length ? (
+              <details>
+                <summary className="label cursor-pointer">
+                  Activity log ({log.length})
+                </summary>
+                <p className="hint mt-1.5">
+                  Successful <span className="mono">{formatInteger(ok)}</span>
+                  {" · "}Remaining{" "}
+                  <span className="mono">{formatInteger(left)}</span>
+                  {" · "}Rate{" "}
+                  <span className="mono">{rate(progress?.rate ?? 0)}</span>
+                </p>
+                <ul className="scroll-list mono t-micro mt-2">
+                  {log.map((event) => (
+                    <li key={event.id}>
+                      <span className="faint">{clock.format(event.at)}</span>
+                      <span
+                        style={{
+                          color:
+                            event.level === "rate-limit"
+                              ? "var(--warn)"
+                              : "var(--ink-dim)",
+                        }}
+                      >
+                        {event.message}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            ) : null}
           </>
         ) : (
           <Note tone="error">
@@ -587,40 +570,82 @@ export function ScanStep({
                 className="mt-0.5 flex-none"
                 aria-hidden="true"
               />
-              {scan.error}
+              <span>
+                Scan failed: {scan.error}. Check the files and token, then try
+                again.
+              </span>
             </span>
           </Note>
         )}
-        {log.length ? (
-          <details>
-            <summary className="label cursor-pointer">
-              Activity log ({log.length})
-            </summary>
-            <ul className="scroll-list mono t-micro mt-2" aria-live="polite">
-              {log.map((event) => (
-                <li key={event.id}>
-                  <span className="faint">{clock.format(event.at)}</span>
-                  <span
-                    style={{
-                      color:
-                        event.level === "rate-limit"
-                          ? "var(--warn)"
-                          : "var(--ink-dim)",
-                    }}
-                  >
-                    {event.message}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </details>
-        ) : null}
       </div>
     </Card>
   );
 }
 
-/** Results: shared summary + table + downloads. */
+/** One download control: Markdown, HTML, or both, applied to what is shown. */
+function DownloadMenu({
+  rows,
+  total,
+  filtered,
+  onDownload,
+}: {
+  rows: number;
+  total: number;
+  filtered: boolean;
+  onDownload: (format: "md" | "html" | "both") => void;
+}) {
+  const close = (event: TargetedEvent<HTMLButtonElement>): void => {
+    (event.currentTarget as HTMLElement)
+      .closest("details")
+      ?.removeAttribute("open");
+  };
+  return (
+    <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-2 sm:w-auto">
+      <span className="t-micro faint">
+        {filtered ? `${rows} of ${total} rows` : `${total} rows`}
+      </span>
+      <details className="dl-menu">
+        <summary aria-label="Download report">
+          <Download size={13} aria-hidden="true" />
+          Download
+          <ChevronDown size={12} aria-hidden="true" />
+        </summary>
+        <div className="dl-menu-body">
+          <Button
+            size="sm"
+            onClick={(event) => {
+              onDownload("md");
+              close(event);
+            }}
+          >
+            Markdown
+          </Button>
+          <Button
+            size="sm"
+            onClick={(event) => {
+              onDownload("html");
+              close(event);
+            }}
+          >
+            HTML
+          </Button>
+          <Button
+            size="sm"
+            variant="primary"
+            onClick={(event) => {
+              onDownload("both");
+              close(event);
+            }}
+          >
+            Both
+          </Button>
+        </div>
+      </details>
+    </div>
+  );
+}
+
+/** Results: counts by status, then the table, then unreachable repositories. */
 export function ResultsStep({
   results,
   errors,
@@ -644,75 +669,106 @@ export function ResultsStep({
   const summary = summarize(results, errors, now);
   const unprocessed = total - results.length - errors.length;
   const fresh = facets(results, now);
-  const reachable = summary.totalOk;
   const filtered = view !== null && view.length < results.length;
+  const checked = results.length + errors.length;
   const byGroup = Object.groupBy(errors, (error) => errorGroup(error.error));
   const groups = GROUP_ORDER.flatMap((group) =>
     byGroup[group] ? [{ group, items: byGroup[group] }] : [],
   );
+  // The counts row is the table filter: each count toggles the table to that
+  // status. "Unreachable" shows the table empty on purpose and lists the
+  // errors below.
+  const [filter, setFilter] = useState<Filter>("all");
+  const toggle = (key: Filter): void =>
+    setFilter(filter === key ? "all" : key);
+
   return (
     <div className="space-y-3">
       {cancelled || unprocessed > 0 ? (
         <Note tone="warn">
-          <strong>Incomplete run.</strong> {results.length + errors.length} of{" "}
-          {total} repositories were checked; {unprocessed} unprocessed. Their
-          status is unknown and they are excluded from the summary and reports.
+          <strong>Incomplete run.</strong> {checked} of {total} repositories
+          checked; {unprocessed} unprocessed.
         </Note>
       ) : null}
+
       <Card
-        step="04"
         title="Results"
         aside={
-          <div className="flex w-full flex-wrap gap-1.5 sm:w-auto">
-            {(
-              [
-                ["md", "Markdown"],
-                ["html", "HTML"],
-                ["both", "Both"],
-              ] as const
-            ).map(([format, label]) => (
-              <Button
-                key={format}
-                size="sm"
-                variant={format === "both" ? "primary" : "default"}
-                onClick={() => onDownload(format)}
-              >
-                <Download size={13} aria-hidden="true" />
-                {label}
-              </Button>
-            ))}
-          </div>
+          <DownloadMenu
+            rows={view?.length ?? results.length}
+            total={results.length}
+            filtered={filtered}
+            onDownload={onDownload}
+          />
         }
       >
-        {filtered && view !== null ? (
-          <Note tone="info">
-            Downloads contain the {view.length} repositories in the current view
-            (filter and search applied), not all {results.length}.
-          </Note>
-        ) : null}
-        <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-          <Tile label="Discovered" value={formatInteger(total)} />
-          <Tile label="Reachable" value={formatInteger(reachable)} />
-          <Tile label="Unreachable" value={formatInteger(summary.totalErr)} />
-          <Tile
-            label="Unprocessed"
-            value={formatInteger(unprocessed)}
-            alert={unprocessed > 0}
-          />
-          <Tile label="Stars" value={formatInteger(summary.stars)} />
-          <Tile
-            label="Health"
-            value={summary.healthLabel}
-            note={
-              summary.live
-                ? `${pct(summary.fresh, summary.live)} under 1 yr`
-                : "no live repos"
-            }
-          />
-        </dl>
-        <div className="mt-3">
+        <div className="space-y-3">
+          {filtered && view !== null ? (
+            <p className="t-micro faint">
+              Downloads include only the {view.length} rows shown.
+            </p>
+          ) : null}
+          <div
+            className="flex flex-wrap items-center gap-1.5"
+            role="group"
+            aria-label="Filter by status"
+          >
+            {fresh.map(({ key, label, range, count }) => (
+              <button
+                key={key}
+                type="button"
+                className="stat-filter"
+                aria-pressed={filter === key}
+                aria-label={`Filter to ${label}`}
+                disabled={count === 0 && filter !== key}
+                onClick={() => toggle(key)}
+              >
+                <span
+                  className="badge-swatch"
+                  style={{
+                    background: count ? toneOf(label) : "var(--line-strong)",
+                  }}
+                  aria-hidden="true"
+                />
+                {label}
+                <span className="stat-range">{range}</span>
+                <span className="stat-count">{count}</span>
+              </button>
+            ))}
+            <button
+              type="button"
+              className="stat-filter"
+              aria-pressed={filter === "unreachable"}
+              aria-label="Filter to unreachable"
+              disabled={errors.length === 0}
+              onClick={() => toggle("unreachable")}
+            >
+              <span
+                className="badge-swatch"
+                style={{
+                  background: errors.length
+                    ? toneOf("Unreachable")
+                    : "var(--line-strong)",
+                }}
+                aria-hidden="true"
+              />
+              Unreachable
+              <span className="stat-count">{errors.length}</span>
+            </button>
+          </div>
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <span className="t-meta font-medium">
+              Health: {summary.healthLabel}
+            </span>
+            <span className="t-meta faint">
+              {summary.live
+                ? `${pct(summary.fresh, summary.live)} of live repos active (under 1 yr)`
+                : "no live repos"}
+            </span>
+          </div>
           <div
             className="flex h-2 w-full overflow-hidden rounded-full"
+            aria-hidden="true"
             style={{ background: "var(--raised)" }}
           >
             {fresh.map(
@@ -721,46 +777,37 @@ export function ResultsStep({
                   <span
                     key={key}
                     style={{
-                      width: `${(count / Math.max(1, reachable)) * 100}%`,
+                      width: `${(count / Math.max(1, summary.totalOk)) * 100}%`,
                       background: toneOf(label),
                     }}
                   />
                 ),
             )}
           </div>
-          <ul className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 t-micro">
-            {fresh.map(({ key, label, range, count }) => (
-              <li key={key} className="flex items-center gap-1.5">
-                <span
-                  className="badge-swatch"
-                  style={{
-                    background: count ? toneOf(label) : "var(--line-strong)",
-                  }}
-                  aria-hidden="true"
-                />
-                <span className="dim">{label}</span>
-                <span className="mono">{count}</span>
-                <span className="faint">{range}</span>
-              </li>
-            ))}
-          </ul>
         </div>
       </Card>
 
       <div className="panel">
         <header className="panel-head">
           <h2 className="panel-title">Repositories</h2>
-          <span className="hint ml-auto hidden sm:inline">
-            click a row for details
-          </span>
         </header>
         <div className="p-3">
-          <RepoTable results={results} now={now} onView={onView} />
+          <RepoTable
+            results={results}
+            now={now}
+            filter={filter}
+            onFilter={setFilter}
+            onView={onView}
+          />
         </div>
       </div>
 
       {errors.length ? (
         <Card title={`Unreachable (${errors.length})`}>
+          <p className="hint mb-3">
+            Repository names come from your Markdown files. Check the names,
+            your token, or whether the repos still exist, then start a new scan.
+          </p>
           <ul className="mb-3 flex flex-wrap gap-1.5 t-micro">
             {groups.map(({ group, items }) => (
               <li key={group} className="badge">

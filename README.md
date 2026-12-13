@@ -51,8 +51,10 @@ Public repositories need no token and no scopes. A token raises the limit to
 5,000 requests/hour (GraphQL requires one). The app shows the limit, remaining
 count and reset time that GitHub returns; it does not hardcode quotas.
 
-- Held in component state only: never in `localStorage`, IndexedDB, cookies or
-  URLs, and never sent anywhere except `api.github.com`. **Clear** removes it.
+- Kept in `sessionStorage` for the tab's session only: it survives a refresh
+  and is cleared when the tab closes. Never in `localStorage`, IndexedDB,
+  cookies or URLs, and never sent anywhere except `api.github.com`. **Clear**
+  removes it.
 - A token is visible to other JavaScript running in the same origin. Use a
   fine-grained, read-only token and a dedicated browser profile if that matters.
 

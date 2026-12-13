@@ -49,7 +49,7 @@ export function facets(results: readonly RepoRecord[], now: Date): Facet[] {
 
 export const ageOf = (record: RepoRecord, now: Date): string => {
   const days = ageDays(record, now);
-  return days === null ? "—" : ageString(days);
+  return days === null ? "n/a" : ageString(days);
 };
 
 export const statusOf = (record: RepoRecord, now: Date): DisplayStatus | null =>
@@ -57,7 +57,7 @@ export const statusOf = (record: RepoRecord, now: Date): DisplayStatus | null =>
 
 export function Badge({ status }: { status: DisplayStatus | null }) {
   // A repository with no flag is shown plainly: it is neither stale nor aging.
-  if (status === null) return <span className="faint">—</span>;
+  if (status === null) return <span className="faint">no date</span>;
   return (
     <span className="badge" style={{ color: TONE[status] }}>
       <span className="dot" aria-hidden="true" />
@@ -88,12 +88,10 @@ export function Input(props: ComponentProps<"input">) {
 }
 
 export function Card({
-  step,
   title,
   aside,
   children,
 }: {
-  step?: string;
   title: string;
   aside?: ComponentChildren;
   children: ComponentChildren;
@@ -101,7 +99,6 @@ export function Card({
   return (
     <section className="panel" aria-label={title}>
       <header className="panel-head">
-        {step ? <span className="panel-step">{step}</span> : null}
         <h2 className="panel-title">{title}</h2>
         {aside ? (
           <div className="ml-auto flex items-center gap-2">{aside}</div>
@@ -109,31 +106,6 @@ export function Card({
       </header>
       <div className="panel-body">{children}</div>
     </section>
-  );
-}
-
-export function Tile({
-  label,
-  value,
-  note,
-  alert,
-}: {
-  label: string;
-  value: string;
-  note?: string | undefined;
-  alert?: boolean | undefined;
-}) {
-  return (
-    <div>
-      <dt className="tile-label">{label}</dt>
-      <dd
-        className="tile-value"
-        style={alert ? { color: "var(--warn)" } : undefined}
-      >
-        {value}
-        {note ? <span className="tile-note">{note}</span> : null}
-      </dd>
-    </div>
   );
 }
 
@@ -184,7 +156,7 @@ export interface Fact {
 export const factOf = (record: RepoRecord, now: Date): Fact => ({
   name: record.name,
   url: record.url,
-  pushed: record.date === null ? "—" : utcDate(record.date),
+  pushed: record.date === null ? "n/a" : utcDate(record.date),
   pushedTitle: record.date?.toISOString() ?? "GitHub reported no push date",
   age: ageOf(record, now),
   stars: formatInteger(record.stars),

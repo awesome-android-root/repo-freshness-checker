@@ -94,8 +94,6 @@ export async function processRepos(
   const started = performance.now();
   let processed = 0;
   let succeeded = 0;
-  let batchesDone = 0;
-  let inFlight = 0;
   // Outcomes per batch, so the final order follows discovery order even
   // though batches complete out of order.
   const outcomes: Array<Array<RepoInfo | undefined> | undefined> = new Array(
@@ -107,7 +105,6 @@ export async function processRepos(
     const checked = infos.filter((info) => info !== undefined);
     processed += checked.length;
     succeeded += checked.filter((info) => info.ok).length;
-    batchesDone += 1;
     const elapsed = (performance.now() - started) / 1000;
     const rate = elapsed > 0 ? processed / elapsed : 0;
     onProgress({
@@ -116,9 +113,6 @@ export async function processRepos(
       eta: rate > 0 ? (total - processed) / rate : 0,
       rate,
       ok: succeeded,
-      batchesDone,
-      batchesTotal: batches.length,
-      inFlight,
     });
   };
 
@@ -198,9 +192,7 @@ export async function processRepos(
     while (next < batches.length && !aborted()) {
       const index = next;
       next += 1;
-      inFlight += 1;
       const infos = await checkBatch(batches[index] ?? []);
-      inFlight -= 1;
       settle(index, infos);
     }
   };

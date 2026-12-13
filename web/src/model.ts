@@ -30,7 +30,6 @@ export interface Imported {
 
 export interface Preview extends Imported {
   readonly repos: readonly RepoPair[];
-  readonly matched: number;
 }
 
 const MARKDOWN = /\.md$/i;
@@ -89,12 +88,9 @@ export function uniqueLabel(name: string, taken: ReadonlySet<string>): string {
 }
 
 export function preview(imported: Imported): Preview {
-  const repos = extractPairs(imported.docs);
-  const sources = new Set(repos.flatMap((repo) => repo.sources));
   return {
     ...imported,
-    repos,
-    matched: imported.docs.filter((doc) => sources.has(doc.source)).length,
+    repos: extractPairs(imported.docs),
   };
 }
 
@@ -142,10 +138,10 @@ export const bytesLabel = (bytes: number): string =>
       : `${(bytes / 1_000_000).toFixed(1)} MB`;
 
 export const pct = (part: number, whole: number): string =>
-  whole > 0 ? `${Math.round((part / whole) * 100)}%` : "—";
+  whole > 0 ? `${Math.round((part / whole) * 100)}%` : "n/a";
 
 export function duration(seconds: number): string {
-  if (!(seconds > 0)) return "—";
+  if (!(seconds > 0)) return "n/a";
   const m = Math.round(seconds / 60);
   return seconds < 60
     ? `${Math.round(seconds)}s`
@@ -159,7 +155,7 @@ export const rate = (perSecond: number): string =>
     ? `${perSecond.toFixed(1)}/s`
     : perSecond > 0
       ? `${Math.round(perSecond * 60)}/min`
-      : "—";
+      : "n/a";
 
 const at = (ts: number): string =>
   new Date(ts * 1000).toLocaleTimeString([], {
