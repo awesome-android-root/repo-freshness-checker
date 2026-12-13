@@ -23,6 +23,29 @@ import { Button, Note } from "./ui.tsx";
 type Theme = "light" | "dark";
 
 const THEME_KEY = "rfc-theme";
+const TOKEN_KEY = "rfc-token";
+
+/**
+ * The token is kept for this tab's session only (sessionStorage): it survives
+ * a refresh and is cleared when the tab closes. Storage can be blocked, so
+ * every read and write is guarded.
+ */
+function readToken(): string {
+  try {
+    return sessionStorage.getItem(TOKEN_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function writeToken(value: string): void {
+  try {
+    if (value) sessionStorage.setItem(TOKEN_KEY, value);
+    else sessionStorage.removeItem(TOKEN_KEY);
+  } catch {
+    /* storage can be blocked; the field keeps its value in memory */
+  }
+}
 
 export function App() {
   // The app opens offline from its cache, but a scan needs GitHub.
@@ -44,7 +67,11 @@ export function App() {
     docs: [],
     problems: [],
   });
-  const [token, setToken] = useState("");
+  const [token, setTokenState] = useState(readToken);
+  const setToken = useCallback((value: string): void => {
+    setTokenState(value);
+    writeToken(value);
+  }, []);
   const [batchSize, setBatchSize] = useState(DEFAULT_BATCH);
   const scan = useScan();
 
@@ -110,29 +137,29 @@ export function App() {
     { id: "import", label: "Import", state: stage(hasDocs, !hasDocs) },
     {
       id: "review",
-      label: "Review repositories",
+      label: "Review",
       state: stage(hasRepos, hasDocs && !hasRepos),
     },
     {
       id: "scan",
-      label: "Configure and scan",
+      label: "Scan",
       state: stage(done !== null, hasRepos && done === null),
     },
     {
       id: "results",
-      label: "Results and export",
+      label: "Results",
       state: stage(false, done !== null),
     },
   ];
   const next = running
-    ? "Scanning. Cancel at any time; completed results are kept."
+    ? "Scanning — cancel anytime; completed results are kept."
     : done
       ? "Explore the results or download a report."
       : !hasDocs
-        ? "Add Markdown files that contain GitHub repository links."
+        ? "Add Markdown files."
         : !hasRepos
-          ? "No GitHub repository links found yet. Add files that contain them."
-          : "Review the repositories below, then start the scan.";
+          ? "No repository links found in the files."
+          : "Review the repositories, then start the scan.";
 
   return (
     <div className="min-h-dvh">
@@ -142,9 +169,6 @@ export function App() {
             Repo Freshness Checker
           </h1>
           <span className="mono faint shrink-0 text-[11px]">v{VERSION}</span>
-          <span className="hint ml-1 hidden truncate md:inline">
-            last-push freshness for the repositories linked in your Markdown
-          </span>
           <div className="ml-auto flex shrink-0 items-center gap-1">
             <a
               className="btn btn-ghost btn-sm"
@@ -178,8 +202,7 @@ export function App() {
       <main className="mx-auto max-w-[1180px] space-y-3 px-4 py-4 sm:px-6">
         {online ? null : (
           <Note tone="warn">
-            You are offline. The app opened from its cache, but scanning needs a
-            connection to GitHub.
+            Offline — scanning needs a connection to GitHub.
           </Note>
         )}
         <Stepper stages={stages} next={next} />
@@ -247,12 +270,6 @@ export function App() {
             }}
           />
         ) : null}
-
-        <footer className="footer">
-          Active: under 1 year · Aging: 1–1.5 years · Stale: 1.5+ years ·
-          Archived · Unreachable. Health = share of live repositories that are
-          active (updated within the past year).
-        </footer>
       </main>
     </div>
   );

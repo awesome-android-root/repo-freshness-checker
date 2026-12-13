@@ -30,7 +30,6 @@ export interface Imported {
 
 export interface Preview extends Imported {
   readonly repos: readonly RepoPair[];
-  readonly matched: number;
 }
 
 const MARKDOWN = /\.md$/i;
@@ -89,12 +88,9 @@ export function uniqueLabel(name: string, taken: ReadonlySet<string>): string {
 }
 
 export function preview(imported: Imported): Preview {
-  const repos = extractPairs(imported.docs);
-  const sources = new Set(repos.flatMap((repo) => repo.sources));
   return {
     ...imported,
-    repos,
-    matched: imported.docs.filter((doc) => sources.has(doc.source)).length,
+    repos: extractPairs(imported.docs),
   };
 }
 

@@ -11,12 +11,7 @@ import {
 } from "lucide-preact";
 import { useRef, useState } from "preact/hooks";
 import type { TargetedDragEvent, TargetedEvent } from "preact";
-import {
-  DEFAULT_BATCH,
-  MAX_RETRIES,
-  MAX_BATCH,
-  MIN_BATCH,
-} from "../../src/constants.ts";
+import { MAX_BATCH, MIN_BATCH } from "../../src/constants.ts";
 import { formatInteger } from "../../src/core/format.ts";
 import { errorGroup, type ErrorGroup } from "../../src/core/errors.ts";
 import { summarize } from "../../src/core/classification.ts";
@@ -106,10 +101,7 @@ export function ImportStep({
           <FileText size={14} aria-hidden="true" />
           Select files
         </Button>
-        <p className="hint">
-          Select several at once with Ctrl, Cmd or Shift. Only .md files are
-          imported.
-        </p>
+        <p className="hint">Only .md files are imported.</p>
       </div>
       <input
         ref={input}
@@ -140,7 +132,7 @@ export function PreviewStep({
   onRemove: (ids: readonly string[]) => void;
   disabled: boolean;
 }) {
-  const { docs, repos, problems, matched } = preview;
+  const { docs, repos, problems } = preview;
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   // Only files that are still loaded can be selected, so a removed file cannot
   // be removed twice.
@@ -190,9 +182,8 @@ export function PreviewStep({
           <div className="flex flex-wrap items-center gap-2">
             <p className="t-meta mr-auto">
               <span className="mono">{docs.length}</span> files ·{" "}
-              <span className="mono">{bytesLabel(bytes)}</span> ·{" "}
-              <span className="mono">{repos.length}</span> unique repositories ·{" "}
-              <span className="mono">{matched}</span> files matched
+              <span className="mono">{repos.length}</span> repositories ·{" "}
+              <span className="mono">{bytesLabel(bytes)}</span>
             </p>
             <Button
               size="sm"
@@ -240,13 +231,10 @@ export function PreviewStep({
                     </span>
                   </label>
                   <span className="faint t-micro">
-                    {bytesLabel(doc.bytes)} ·{" "}
                     {links ? (
                       `${links} link${links === 1 ? "" : "s"}`
                     ) : (
-                      <span style={{ color: "var(--warn)" }}>
-                        no repository links
-                      </span>
+                      <span style={{ color: "var(--warn)" }}>no links</span>
                     )}
                   </span>
                   <Button
@@ -268,7 +256,7 @@ export function PreviewStep({
   );
 }
 
-/** Scan: token (optional), worker count, start. */
+/** Scan: token (optional), repositories per request, start. */
 export function SetupStep({
   count,
   token,
@@ -318,7 +306,7 @@ export function SetupStep({
                 className="mono pl-8"
                 autoComplete="off"
                 spellcheck={false}
-                placeholder="ghp_… (public repos need no scopes)"
+                placeholder="ghp_…"
                 value={token}
                 onInput={(event) => onToken(event.currentTarget.value)}
               />
@@ -338,19 +326,15 @@ export function SetupStep({
             </div>
           </div>
           <p className="hint mt-1">
-            Optional. Without a token GitHub allows 60 requests an hour; a token
-            allows 5,000. Create a{" "}
+            Optional. Kept for this tab only, never written to reports.{" "}
             <a
               href="https://github.com/settings/personal-access-tokens/new"
               target="_blank"
               rel="noreferrer"
               className="underline"
             >
-              fine-grained token
-            </a>{" "}
-            with <strong>no extra permissions</strong>: fine-grained tokens
-            already read public repositories. Memory only, never stored or
-            written to reports.
+              Create a token
+            </a>
           </p>
           {tokenStatus ? (
             <p
@@ -409,11 +393,6 @@ export function SetupStep({
           <Play size={14} aria-hidden="true" />
           Scan {count} repositor{count === 1 ? "y" : "ies"}
         </Button>
-        <p className="hint w-full">
-          Repositories checked per GraphQL request ({MIN_BATCH}–{MAX_BATCH},
-          default {DEFAULT_BATCH}). Fewer requests means fewer round trips;
-          every repository still gets {MAX_RETRIES} retries.
-        </p>
       </form>
     </Card>
   );
@@ -532,49 +511,25 @@ export function ScanStep({
               <Tile
                 label="Failed"
                 value={formatInteger(failed)}
-                note="checked, with an error"
                 alert={failed > 0}
               />
               {scan.kind === "done" ? (
                 <Tile
                   label="Unprocessed"
                   value={formatInteger(scan.result.unprocessed)}
-                  note="never checked"
                   alert={scan.result.unprocessed > 0}
                 />
               ) : (
                 <Tile
                   label="Remaining"
                   value={formatInteger(left)}
-                  note="not yet checked"
                 />
               )}
-              <Tile
-                label="Rate"
-                value={rate(progress?.rate ?? 0)}
-                note={
-                  progress
-                    ? `batch ${progress.batchesDone} / ${progress.batchesTotal}`
-                    : undefined
-                }
-              />
-              <Tile
-                label="In flight"
-                value={String(progress?.inFlight ?? 0)}
-                note="requests"
-              />
+              <Tile label="Rate" value={rate(progress?.rate ?? 0)} />
               <Tile
                 label="ETA"
                 value={
                   progress && progress.eta > 0 ? duration(progress.eta) : "—"
-                }
-              />
-              <Tile
-                label="Batches"
-                value={
-                  progress
-                    ? `${progress.batchesDone} / ${progress.batchesTotal}`
-                    : "—"
                 }
               />
             </dl>
@@ -750,9 +705,6 @@ export function ResultsStep({
       <div className="panel">
         <header className="panel-head">
           <h2 className="panel-title">Repositories</h2>
-          <span className="hint ml-auto hidden sm:inline">
-            click a row for details
-          </span>
         </header>
         <div className="p-3">
           <RepoTable results={results} now={now} onView={onView} />

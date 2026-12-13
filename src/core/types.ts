@@ -130,10 +130,6 @@ export interface ProgressInfo {
   rate: number;
   /** Of `cur`, how many were checked successfully. */
   ok: number;
-  batchesDone: number;
-  batchesTotal: number;
-  /** Requests currently in flight. */
-  inFlight: number;
 }
 
 export interface ProcessResult {
