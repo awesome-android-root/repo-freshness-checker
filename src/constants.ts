@@ -1,5 +1,5 @@
 /** Shared configuration for the web app and its tests. */
-export const VERSION = "3.1.0";
+export const VERSION = "3.2.0";
 export const API_BASE = "https://api.github.com";
 /**
  * GraphQL endpoint. GraphQL costs one request per batch instead of one per

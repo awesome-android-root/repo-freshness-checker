@@ -62,20 +62,32 @@ export function RepoTable({
   const [copied, setCopied] = useState<string | null>(null);
 
   const needle = query.trim().toLowerCase();
-  const rows = filter === "unreachable" ? [] : results
-    .filter((record) => filter === "all" || bucket(record, now) === filter)
-    .filter(
-      (record) =>
-        !needle ||
-        record.name.toLowerCase().includes(needle) ||
-        record.sources.some((source) => source.toLowerCase().includes(needle)),
-    )
-    .toSorted((a, b) => COMPARE[sort.key](a, b, now) * (sort.desc ? -1 : 1));
+  const rows =
+    filter === "unreachable"
+      ? []
+      : results
+          .filter(
+            (record) => filter === "all" || bucket(record, now) === filter,
+          )
+          .filter(
+            (record) =>
+              !needle ||
+              record.name.toLowerCase().includes(needle) ||
+              record.sources.some((source) =>
+                source.toLowerCase().includes(needle),
+              ),
+          )
+          .toSorted(
+            (a, b) => COMPARE[sort.key](a, b, now) * (sort.desc ? -1 : 1),
+          );
   const selected = rows.find((record) => record.name === open) ?? null;
   // Keyed on content, not identity: `rows` is a new array on every render, and
   // reporting it on each render would loop through the parent.
   const viewKey = rows.map((record) => record.name).join("\n");
-  useEffect(() => onView?.(rows), [viewKey]);
+  useEffect(() => {
+    // `rows` is derived from `viewKey`; the key is the real dependency.
+    onView?.(rows);
+  }, [viewKey]);
 
   const copy = async (key: string, text: string): Promise<void> => {
     try {
@@ -91,10 +103,10 @@ export function RepoTable({
   };
 
   return (
-    <>
-      <div className="min-w-0">
+    <div className="flex flex-col gap-3 lg:flex-row lg:items-start">
+      <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2 pb-2.5">
-          <div className="relative w-full min-w-0 sm:w-auto sm:flex-1 sm:min-w-[170px]">
+          <div className="relative w-full min-w-0 sm:w-auto sm:min-w-[170px] sm:flex-1">
             <Search
               size={13}
               aria-hidden="true"
@@ -294,7 +306,7 @@ export function RepoTable({
 
       {selected ? (
         <aside
-          className="panel detail"
+          className="panel detail lg:flex-none"
           aria-label={`Details for ${selected.name}`}
         >
           <header className="panel-head">
@@ -334,7 +346,7 @@ export function RepoTable({
           </div>
         </aside>
       ) : null}
-    </>
+    </div>
   );
 }
 

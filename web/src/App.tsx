@@ -1,6 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from "preact/hooks";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "preact/hooks";
 import { DEFAULT_BATCH, VERSION } from "../../src/constants.ts";
-import { GitFork, Moon, Sun } from "lucide-preact";
+import { Moon, Sun } from "lucide-preact";
 import {
   preview,
   readMarkdown,
@@ -15,10 +21,13 @@ import {
   ImportStep,
   PreviewStep,
   ResultsStep,
+  ScanPanel,
   ScanStep,
-  SetupStep,
 } from "./Steps.tsx";
+import { AccountMenu } from "./AccountMenu.tsx";
 import { Button, Note } from "./ui.tsx";
+import { saveLastScan } from "./lastScan.ts";
+import { useLastScan } from "./useLastScan.ts";
 
 type Theme = "light" | "dark";
 
@@ -74,6 +83,9 @@ export function App() {
   }, []);
   const [batchSize, setBatchSize] = useState(DEFAULT_BATCH);
   const scan = useScan();
+  // The last finished run, restored after a refresh so results are not lost.
+  const [restored, setRestored] = useState(useLastScan);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const model = useMemo(() => preview(imported), [imported]);
 
@@ -85,6 +97,15 @@ export function App() {
       /* storage can be blocked; the attribute still applies */
     }
   }, [theme]);
+
+  // A token restored from sessionStorage is verified once, so the header shows
+  // the real login without the user opening the menu.
+  const verifiedOnLoad = useRef(false);
+  useEffect(() => {
+    if (verifiedOnLoad.current) return;
+    verifiedOnLoad.current = true;
+    if (token && !scan.checkingToken) void scan.checkToken(token);
+  }, [token, scan.checkingToken, scan.checkToken]);
 
   // Re-importing a file that is already loaded would double-count its links.
   const ingest = useCallback(async (files: readonly File[]): Promise<void> => {
@@ -123,18 +144,34 @@ export function App() {
 
   const running = scan.scan.kind === "running";
   const done = scan.scan.kind === "done" ? scan.scan : null;
-  const setup = scan.scan.kind === "idle" || scan.scan.kind === "failed";
-  // After a scan starts, Import and Files collapse into one summary row so the
-  // results are the main view. "Edit" expands the row back.
-  const scanActive = running || done !== null;
-  const [showImport, setShowImport] = useState(true);
+  const failed = scan.scan.kind === "failed" ? scan.scan : null;
+  // A restored run stands in for a live one until a new scan replaces it.
+  const doneTotal = done?.total ?? restored?.total ?? 0;
+  const doneResult = done?.result ?? restored?.result ?? null;
+  const hasResults = doneResult !== null;
+
+  // While a scan runs, or once results exist, the import/files row collapses to
+  // a summary so the results stay on screen. "Edit files" expands it again; it
+  // does not spring open and shut on every state change, which is what made the
+  // panels appear to vanish. A restored run starts collapsed, so the first
+  // paint already shows the results.
+  const [showSetup, setShowSetup] = useState(() => restored === null);
   useEffect(() => {
-    setShowImport(!scanActive);
-  }, [scanActive]);
+    if (running || hasResults) setShowSetup(false);
+  }, [running, hasResults]);
+
+  // A failed scan needs the files and settings back on screen: the failure
+  // card explains what went wrong, and the panel is where it is fixed.
+  useEffect(() => {
+    if (failed) setShowSetup(true);
+  }, [failed]);
 
   // The current view of the results table, reported by the table itself.
   // Downloads use it, so a filtered or searched table exports what is shown.
   const [view, setView] = useState<readonly RepoRecord[] | null>(null);
+  // The finished-scan card can be dismissed: the results below already carry
+  // the counts, and "Scan again" lives in the summary row.
+  const [scanCardDismissed, setScanCardDismissed] = useState(false);
 
   const hasDocs = model.docs.length > 0;
   const hasRepos = model.repos.length > 0;
@@ -149,44 +186,68 @@ export function App() {
     },
     {
       id: "scan",
+      // A run in flight is the current step, not a finished one.
       label: "Scan",
-      state: stage(done !== null, hasRepos && done === null),
+      state: running
+        ? "current"
+        : hasResults
+          ? "complete"
+          : hasRepos
+            ? "current"
+            : "pending",
     },
     {
       id: "results",
       label: "Results",
-      state: stage(false, done !== null),
+      state: stage(false, hasResults && !running),
     },
   ];
   const next = running
     ? "Scanning. Cancel anytime; completed results are kept."
-    : done
-      ? "Explore the results or download a report."
+    : hasResults
+      ? "Explore the results, download a report, or scan again."
       : !hasDocs
         ? "Add Markdown files."
         : !hasRepos
           ? "No repository links found in the files."
           : "Review the repositories, then start the scan.";
 
+  const tokenOk = scan.token?.ok === true;
+
+  /** Open the header account menu (and focus the token field) from anywhere. */
+  const openAccount = useCallback((): void => {
+    const menu = document.getElementById("account");
+    if (!(menu instanceof HTMLDetailsElement)) return;
+    menu.open = true;
+    // The header is sticky, but old browsers may lack scrollIntoView on the
+    // element; the menu still opens either way.
+    menu.scrollIntoView?.({ block: "nearest" });
+    menu.querySelector<HTMLInputElement>("#acct-token")?.focus();
+  }, []);
+
+  const startScan = (): void => {
+    if (!model.repos.length) return;
+    setNotice(null);
+    setShowSetup(false);
+    setView(null);
+    setScanCardDismissed(false);
+    void scan.start(model.repos, token, batchSize, (result) => {
+      saveLastScan(result.total, result.result);
+      setRestored(result);
+    });
+  };
+
   return (
     <div className="min-h-dvh">
       <header className="bar">
-        <div className="mx-auto flex max-w-[1180px] items-center gap-x-2 px-4 py-2.5 sm:px-6">
-          <h1 className="min-w-0 truncate text-[15px] font-semibold tracking-tight">
+        <div className="mx-auto flex max-w-[1180px] items-center gap-x-2 px-3 py-2 sm:px-6 sm:py-2.5">
+          <h1 className="min-w-0 truncate text-[14px] font-semibold tracking-tight sm:text-[15px]">
             Repo Freshness Checker
           </h1>
-          <span className="mono faint shrink-0 text-[11px]">v{VERSION}</span>
+          <span className="mono faint hidden shrink-0 text-[11px] sm:inline">
+            v{VERSION}
+          </span>
           <div className="ml-auto flex shrink-0 items-center gap-1">
-            <a
-              className="btn btn-ghost btn-sm"
-              href="https://github.com/awesome-android-root/repo-freshness-checker"
-              target="_blank"
-              rel="noreferrer"
-              aria-label="Source on GitHub"
-            >
-              <GitFork size={15} aria-hidden="true" />
-              <span className="hidden sm:inline">Source</span>
-            </a>
             <Button
               variant="ghost"
               size="sm"
@@ -198,94 +259,149 @@ export function App() {
               ) : (
                 <Moon size={15} aria-hidden="true" />
               )}
-              <span className="hidden sm:inline">
+              <span className="hidden md:inline">
                 {theme === "dark" ? "Light" : "Dark"}
               </span>
             </Button>
+            <div>
+              <AccountMenu
+                token={token}
+                info={scan.token}
+                checking={scan.checkingToken}
+                onSave={(value) => {
+                  setToken(value);
+                  setNotice(null);
+                  if (value) void scan.checkToken(value);
+                  else scan.clearToken();
+                }}
+                onSignOut={() => {
+                  setToken("");
+                  scan.clearToken();
+                  setNotice("Signed out. The token was removed from this tab.");
+                }}
+              />
+            </div>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-[1180px] space-y-3 px-4 py-4 sm:px-6">
+      <main className="mx-auto max-w-[1180px] space-y-3 px-3 py-4 sm:px-6">
         {online ? null : (
           <Note tone="warn">
             Offline. Scanning needs a connection to GitHub.
           </Note>
         )}
-        <Stepper stages={stages} next={next} />
-        {scanActive && !showImport ? (
-          <div className="panel" aria-label="Imported files">
-            <div className="flex flex-wrap items-center gap-2 px-3.5 py-2">
-              <p className="t-meta mr-auto">
-                <span className="mono">{model.docs.length}</span> files ·{" "}
-                <span className="mono">{model.repos.length}</span> repos
-              </p>
-              <Button variant="ghost" size="sm" onClick={() => setShowImport(true)}>
-                Edit
-              </Button>
-            </div>
+        {notice ? (
+          <div className="flex items-start gap-2">
+            <Note tone="info">
+              <span>{notice}</span>
+            </Note>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setNotice(null)}
+              aria-label="Dismiss message"
+            >
+              Dismiss
+            </Button>
           </div>
+        ) : null}
+        <Stepper stages={stages} next={next} />
+
+        {showSetup ? (
+          <>
+            <div className="grid gap-3 lg:grid-cols-2 lg:items-start">
+              <ImportStep
+                disabled={running}
+                onFiles={(files) => void ingest(files)}
+              />
+              <PreviewStep
+                preview={model}
+                disabled={running}
+                onRemove={removeDocs}
+                onClear={() => setImported({ docs: [], problems: [] })}
+              />
+            </div>
+            <ScanPanel
+              files={model.docs.length}
+              count={model.repos.length}
+              batchSize={batchSize}
+              onBatchSize={setBatchSize}
+              token={token}
+              tokenOk={tokenOk}
+              checkingToken={scan.checkingToken}
+              requestToken={openAccount}
+              onStart={startScan}
+            />
+          </>
         ) : (
-          <div className="grid gap-3 lg:grid-cols-2">
-            <ImportStep
-              disabled={running}
-              onFiles={(files) => void ingest(files)}
-            />
-            <PreviewStep
-              preview={model}
-              disabled={running}
-              onRemove={removeDocs}
-              onClear={() => setImported({ docs: [], problems: [] })}
-            />
+          <div className="panel">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3.5 py-2">
+              <p className="t-meta">
+                <span className="mono">{model.docs.length}</span> file
+                {model.docs.length === 1 ? "" : "s"} ·{" "}
+                <span className="mono">{model.repos.length}</span> repos
+                {hasResults ? (
+                  <>
+                    <span aria-hidden="true"> · </span>
+                    <span className="faint">
+                      <span className="mono">{doneTotal}</span> scanned
+                    </span>
+                  </>
+                ) : null}
+              </p>
+              <div className="ml-auto flex flex-wrap items-center gap-2">
+                {hasResults || running ? (
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={running || !hasRepos}
+                    onClick={startScan}
+                  >
+                    Scan again
+                  </Button>
+                ) : null}
+                <Button
+                  size="sm"
+                  onClick={() => setShowSetup(true)}
+                  aria-expanded={false}
+                >
+                  Edit files
+                </Button>
+              </div>
+            </div>
           </div>
         )}
 
-        {setup ? (
-          <SetupStep
-            count={model.repos.length}
-            token={token}
-            onToken={(value) => {
-              setToken(value);
-              scan.clearToken();
-            }}
-            tokenStatus={scan.token}
-            checking={scan.checkingToken}
-            onCheck={() => void scan.checkToken(token)}
-            onClearToken={() => {
-              setToken("");
-              scan.clearToken();
-            }}
-            batchSize={batchSize}
-            onBatchSize={setBatchSize}
-            onStart={() => void scan.start(model.repos, token, batchSize)}
+        {scanCardDismissed && scan.scan.kind === "done" ? null : (
+          <ScanStep
+            scan={scan.scan}
+            log={scan.log}
+            onCancel={scan.cancel}
+            onRescan={startScan}
+            onDismiss={() => setScanCardDismissed(true)}
           />
-        ) : null}
+        )}
 
-        <ScanStep
-          scan={scan.scan}
-          log={scan.log}
-          onCancel={scan.cancel}
-          onReset={scan.reset}
-        />
-
-        {done ? (
+        {doneResult ? (
           <ResultsStep
-            results={done.result.results}
-            errors={done.result.errors}
-            total={done.total}
-            cancelled={done.result.cancelled}
+            results={doneResult.results}
+            errors={doneResult.errors}
+            total={doneTotal}
+            cancelled={doneResult.cancelled}
             now={new Date()}
             view={view}
             onView={setView}
+            restored={done === null && !running}
             onDownload={(format) => {
               // A filtered view exports only the repositories it shows.
               const filtered =
-                view !== null && view.length < done.result.results.length;
+                view !== null && view.length < doneResult.results.length;
               saveReports(format, {
-                results: filtered ? view : done.result.results,
-                errors: filtered ? [] : done.result.errors,
-                total: filtered ? view.length : done.total,
-                cancelled: done.result.cancelled,
+                results: filtered ? view : doneResult.results,
+                errors: filtered ? [] : doneResult.errors,
+                total: filtered ? view.length : doneTotal,
+                cancelled: doneResult.cancelled,
                 now: new Date(),
               });
             }}
