@@ -132,7 +132,7 @@ export function RepoTable({
             <Input
               type="search"
               className="pl-8"
-              placeholder="Search repository or source file"
+              placeholder="Search repositories or files"
               aria-label="Search repositories"
               value={query}
               onInput={(event) => setQuery(event.currentTarget.value)}
@@ -196,10 +196,10 @@ export function RepoTable({
         {rows.length === 0 ? (
           <Empty>
             {filter === "unreachable"
-              ? "No reachable repositories for this filter. Unreachable repositories are listed below."
+              ? "Unreachable repositories are listed below."
               : results.length === 0
-                ? "No reachable repositories in this run."
-                : "No repositories match the current search and filter."}
+                ? "No reachable repositories."
+                : "No matches."}
           </Empty>
         ) : null}
 

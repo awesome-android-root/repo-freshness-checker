@@ -3,12 +3,15 @@ export function errorMessage(error: unknown): string {
   if (typeof error === "string") return error;
   if (typeof error === "number" || typeof error === "boolean")
     return `${error}`;
-  const value: unknown = error;
   try {
-    return (value as { message: string }).message ?? "unknown error";
+    if (error && typeof error === "object" && "message" in error) {
+      const message = error.message;
+      if (typeof message === "string") return message;
+    }
   } catch {
-    return "unknown error";
+    // A thrown Proxy must not hide the original failure.
   }
+  return "unknown error";
 }
 
 /** The kind of failure behind one unreachable repository, for grouping. */

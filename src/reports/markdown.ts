@@ -45,7 +45,7 @@ export function renderMarkdownReport(
   const lines = [
     "# Repository Freshness\n",
     `_${utcMinute(now)} UTC | ${summary.total} repositories in report_`,
-    `**${summary.healthLabel}** - ${percent(summary.ratio)} of live repos were updated updated within the past year (${summary.fresh} of ${summary.live}).\n`,
+    `**${summary.healthLabel}** - ${percent(summary.ratio)} of live repositories updated in the past year (${summary.fresh} of ${summary.live}).\n`,
     "| Status | Range | Count | Share |",
     "|:--|:--|--:|--:|",
   ];
@@ -71,7 +71,7 @@ export function renderMarkdownReport(
   lines.push(
     `${facts.join(" | ")}\n`,
     "## Repositories\n",
-    `Grouped by status: Stale, Aging, Archived, Active, then no date; oldest first within each status. ${summary.totalOk} of ${summary.total} reachable.\n`,
+    `Sorted by status, then oldest push. ${summary.totalOk} of ${summary.total} reachable.\n`,
     "| # | Repository | Last push | Age | Stars | Status |",
     "|--:|:--|:--|--:|--:|:--|",
   );
@@ -89,7 +89,7 @@ export function renderMarkdownReport(
       .join(", ");
     lines.push(
       "## Unreachable\n",
-      `${errors.length} of ${summary.total} repositories could not be checked - ${kinds}.\n`,
+      `${errors.length} unreachable: ${kinds}.\n`,
       "| # | Repository | Error |",
       "|--:|:--|:--|",
     );
@@ -104,7 +104,7 @@ export function renderMarkdownReport(
     const discovered = options.total ?? summary.total;
     const remaining = Math.max(0, discovered - summary.total);
     lines.push(
-      `> **Incomplete report** - the run was cancelled after ${summary.total} of ${discovered} repositories were checked (${remaining} unprocessed).\n`,
+      `> **Incomplete report** - ${summary.total} of ${discovered} checked; ${remaining} unprocessed.\n`,
     );
   }
   lines.push(

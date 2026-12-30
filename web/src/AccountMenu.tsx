@@ -181,7 +181,7 @@ export function AccountMenu({
             </p>
             <p className="t-micro faint">
               {user
-                ? "Signed in with a GitHub token"
+                ? "Signed in to GitHub"
                 : "Public repositories work without a token."}
             </p>
           </div>
@@ -236,7 +236,7 @@ export function AccountMenu({
             </Button>
           </div>
           <p className="hint mt-1.5">
-            Kept in this tab only and sent to{" "}
+            Stored for this tab; sent only to{" "}
             <span className="mono">api.github.com</span> exclusively.
           </p>
 

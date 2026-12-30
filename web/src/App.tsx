@@ -203,14 +203,14 @@ export function App() {
     },
   ];
   const next = running
-    ? "Scanning. Cancel anytime; completed results are kept."
+    ? "Scanning. You can cancel without losing results."
     : hasResults
-      ? "Explore the results, download a report, or scan again."
+      ? "Review results, download a report or scan again."
       : !hasDocs
         ? "Add Markdown files."
         : !hasRepos
-          ? "No repository links found in the files."
-          : "Review the repositories, then start the scan.";
+          ? "No repository links found."
+          : "Review repositories, then scan.";
 
   const tokenOk = scan.token?.ok === true;
 
@@ -277,7 +277,7 @@ export function App() {
                 onSignOut={() => {
                   setToken("");
                   scan.clearToken();
-                  setNotice("Signed out. The token was removed from this tab.");
+                  setNotice("Signed out. Token removed from this tab.");
                 }}
               />
             </div>
