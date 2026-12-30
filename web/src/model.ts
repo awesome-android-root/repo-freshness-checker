@@ -60,7 +60,7 @@ export async function readMarkdown(files: readonly File[]): Promise<Imported> {
   const problems: string[] = [];
   const markdown = files.filter((file) => MARKDOWN.test(file.name));
   const skipped = files.length - markdown.length;
-  if (skipped) problems.push(`Skipped ${skipped} file(s) that are not .md.`);
+  if (skipped) problems.push(`Skipped ${skipped} non-.md file(s).`);
   const docs = await Promise.all(
     markdown.map((file) => readOne(file, problems)),
   );

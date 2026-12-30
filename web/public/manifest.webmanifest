@@ -7,7 +7,7 @@
   "scope": "./",
   "display": "standalone",
   "lang": "en",
-  "background_color": "#0f1012",
+  "background_color": "#111820",
   "theme_color": "#2f4fbf",
   "categories": ["developer", "utilities"],
   "icons": [

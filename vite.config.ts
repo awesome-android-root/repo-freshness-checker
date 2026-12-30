@@ -10,12 +10,15 @@ import { defineConfig, type Plugin } from "vite";
  * Static browser build of the Repo Freshness Checker.
  *
  * - `root` is `web/`, and `outDir` is `dist/web`, cleared on each build.
- * - Sourcemaps are emitted without a `sourceMappingURL` comment, so browsers
- *   fetch them only when DevTools is open.
+ * - Production source maps are off by default; opt in with RFC_WEB_SOURCEMAP=1
+ *   for private debugging.
  * - `base` is configurable for subpath hosting such as GitHub Pages:
  *   `RFC_WEB_BASE=/repo-freshness-checker/ bun run web:build`.
  */
 const base = process.env.RFC_WEB_BASE ?? "/";
+// Vite accepts localhost by default; opt in only to explicitly trusted preview hosts.
+const allowedHosts =
+  process.env.RFC_ALLOWED_HOSTS?.split(",").filter(Boolean) ?? [];
 
 /**
  * Emits `sw.js` for offline support. The precache list is the app shell plus
@@ -68,20 +71,20 @@ export default defineConfig({
     outDir: "../dist/web",
     emptyOutDir: true,
     target: "es2025",
-    sourcemap: "hidden",
+    // Static deployments should not publish source maps by default.
+    sourcemap: process.env.RFC_WEB_SOURCEMAP === "1" ? "hidden" : false,
     reportCompressedSize: false,
   },
   server: {
     host: "0.0.0.0",
     port: 5173,
     strictPort: false,
-    // Served through a proxied preview host in sandboxed environments.
-    allowedHosts: true,
+    allowedHosts,
   },
   preview: {
     host: "0.0.0.0",
     port: 4173,
     strictPort: false,
-    allowedHosts: true,
+    allowedHosts,
   },
 });

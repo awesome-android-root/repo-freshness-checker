@@ -181,7 +181,7 @@ export function AccountMenu({
             </p>
             <p className="t-micro faint">
               {user
-                ? "Signed in with a GitHub token"
+                ? "Signed in to GitHub"
                 : "Public repositories work without a token."}
             </p>
           </div>
@@ -217,7 +217,7 @@ export function AccountMenu({
               className="field mono min-w-0 flex-1"
               autoComplete="off"
               spellcheck={false}
-              placeholder="ghp_…"
+              placeholder="Paste your token"
               value={draft}
               onInput={(event) => setDraft(event.currentTarget.value)}
             />
@@ -236,8 +236,8 @@ export function AccountMenu({
             </Button>
           </div>
           <p className="hint mt-1.5">
-            Kept in this tab only and sent to{" "}
-            <span className="mono">api.github.com</span> exclusively.
+            Stored for this tab; sent only to{" "}
+            <span className="mono">api.github.com</span>.
           </p>
 
           <div className="mt-2.5 flex flex-wrap gap-2">

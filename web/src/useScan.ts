@@ -154,7 +154,7 @@ export function useScan() {
       if (anonymous)
         note(
           "rate-limit",
-          "No token: one REST request per repository, about 60 an hour. Add a token in the account menu for batches.",
+          "No token: one request per repo, about 60 per hour. Add a token for batches.",
         );
       try {
         const result = await processRepos(repos, {

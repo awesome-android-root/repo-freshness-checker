@@ -20,28 +20,16 @@ export function Stepper({
   next: string;
 }) {
   return (
-    <nav aria-label="Workflow" className="panel p-3 sm:p-4">
-      <ol className="flex flex-wrap items-center gap-x-1 gap-y-2">
+    <nav aria-label="Workflow" className="panel workflow">
+      <ol className="workflow-list">
         {stages.map((stage, index) => (
           <li
             key={stage.id}
-            className="flex items-center gap-1"
+            className="workflow-step"
             aria-current={stage.state === "current" ? "step" : undefined}
             data-state={stage.state}
           >
-            <span
-              className="grid h-5 w-5 flex-none place-items-center rounded-full text-[11px] font-semibold"
-              style={{
-                background:
-                  stage.state === "complete"
-                    ? "var(--ok)"
-                    : stage.state === "current"
-                      ? "var(--accent)"
-                      : "var(--raised)",
-                color: stage.state === "pending" ? "var(--ink-faint)" : "#fff",
-              }}
-              aria-hidden="true"
-            >
+            <span className="step-number" aria-hidden="true">
               {stage.state === "complete" ? (
                 <Check size={12} />
               ) : (
@@ -61,17 +49,14 @@ export function Stepper({
               ) : null}
             </span>
             {index < stages.length - 1 ? (
-              <span
-                className="faint mx-1.5 hidden sm:inline"
-                aria-hidden="true"
-              >
+              <span className="step-divider" aria-hidden="true">
                 ›
               </span>
             ) : null}
           </li>
         ))}
       </ol>
-      <p className="mt-2 t-meta">
+      <p className="workflow-next">
         <span className="font-medium">Next: </span>
         <span className="dim">{next}</span>
       </p>

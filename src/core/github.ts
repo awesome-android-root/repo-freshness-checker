@@ -137,12 +137,9 @@ async function request(
 }
 
 function isTimeout(error: unknown): boolean {
-  const value: unknown = error;
   try {
-    return (
-      (value as { name: string }).name === "TimeoutError" ||
-      (value as { name: string }).name === "AbortError"
-    );
+    if (!error || typeof error !== "object" || !("name" in error)) return false;
+    return error.name === "TimeoutError" || error.name === "AbortError";
   } catch {
     return false;
   }
@@ -150,16 +147,10 @@ function isTimeout(error: unknown): boolean {
 
 export function parseTimestamp(value: unknown): Date | null {
   if (typeof value !== "string") return null;
-  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})Z$/.exec(
-    value,
-  );
-  if (!match) return null;
-  const [year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0] = match
-    .slice(1)
-    .map((part: string): number => Number(part));
-  const date = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
-  return date.toISOString() ===
-    `${match[1]}-${match[2]}-${match[3]}T${match[4]}:${match[5]}:${match[6]}.000Z`
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(value)) return null;
+  const date = new Date(value);
+  return !Number.isNaN(date.getTime()) &&
+    date.toISOString() === value.replace(/Z$/, ".000Z")
     ? date
     : null;
 }

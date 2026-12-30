@@ -92,7 +92,7 @@ export function ImportStep({
           <FileText size={14} aria-hidden="true" />
           Select files
         </Button>
-        <p className="hint">Only .md files are imported.</p>
+        <p className="hint">Imports .md files only.</p>
       </div>
       <input
         ref={input}
@@ -132,6 +132,11 @@ export function PreviewStep({
     .map((doc) => doc.id);
   const bytes = docs.reduce((sum, doc) => sum + doc.bytes, 0);
   const large = docs.length > LARGE_IMPORT.files || bytes > LARGE_IMPORT.bytes;
+  // Count links once rather than rescanning every repository for each file.
+  const linksBySource = new Map<string, number>();
+  for (const repo of repos)
+    for (const source of repo.sources)
+      linksBySource.set(source, (linksBySource.get(source) ?? 0) + 1);
 
   const toggle = (id: string): void =>
     setPicked((previous) => {
@@ -164,7 +169,7 @@ export function PreviewStep({
     >
       {docs.length === 0 ? (
         <p className="hint">
-          No files yet. Repositories are read only from full{" "}
+          No files yet. Add .md files with full{" "}
           <span className="mono">https://github.com/owner/repo</span> links.
         </p>
       ) : (
@@ -187,8 +192,8 @@ export function PreviewStep({
           </div>
           {large ? (
             <Note tone="warn">
-              Large import: {docs.length} files, {bytesLabel(bytes)}. The scan
-              will take a while and can be cancelled at any time.
+              Large import: {docs.length} files ({bytesLabel(bytes)}). You can
+              cancel the scan.
             </Note>
           ) : null}
           {problems.map((problem) => (
@@ -198,15 +203,13 @@ export function PreviewStep({
           ))}
           {repos.length === 0 ? (
             <Note tone="warn">
-              No GitHub repository links found in these files. Supported form:{" "}
+              No repository links found. Use{" "}
               <span className="mono">https://github.com/owner/repo</span>.
             </Note>
           ) : null}
           <ul className="scroll-list" aria-label="Imported files">
             {docs.map((doc) => {
-              const links = repos.filter((repo) =>
-                repo.sources.includes(doc.source),
-              ).length;
+              const links = linksBySource.get(doc.source) ?? 0;
               return (
                 <li key={doc.id} className="items-center">
                   <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
@@ -301,7 +304,7 @@ export function ScanPanel({
         <div className="min-w-0 flex-1 basis-56">
           <p className="t-ui">
             {count === 0 ? (
-              "Nothing to scan yet"
+              "Add files to scan"
             ) : (
               <>
                 <span className="mono">{formatInteger(count)}</span> {noun} from{" "}
@@ -313,13 +316,13 @@ export function ScanPanel({
           <p id="batch-hint" className="hint mt-0.5">
             {count === 0 ? (
               <>
-                Repositories are read from{" "}
+                We read{" "}
                 <span className="mono">https://github.com/owner/repo</span>{" "}
-                links in the files above.
+                links from your files.
               </>
             ) : anonymous ? (
               <>
-                One request per repository, about 60 an hour.{" "}
+                Without a token: one request per repo, about 60 per hour.{" "}
                 <button
                   type="button"
                   className="link-btn"
@@ -327,7 +330,7 @@ export function ScanPanel({
                 >
                   Add a token
                 </button>{" "}
-                to batch {batchSize} per request at 5,000 an hour.
+                for batches of {batchSize} and up to 5,000 requests per hour.
               </>
             ) : tokenOk ? (
               <>
@@ -336,7 +339,7 @@ export function ScanPanel({
               </>
             ) : (
               <>
-                The token has not been verified.{" "}
+                Token not verified.{" "}
                 <button
                   type="button"
                   className="link-btn"
@@ -344,7 +347,7 @@ export function ScanPanel({
                 >
                   Check it
                 </button>{" "}
-                in the account menu, or scan anyway.
+                or scan anyway.
               </>
             )}
           </p>
@@ -390,10 +393,9 @@ export function ScanPanel({
       {anonymous && count > 60 ? (
         <div className="mt-3">
           <Note tone="warn">
-            <strong>No token:</strong> {formatInteger(count)} repositor
-            {count === 1 ? "y" : "ies"} means one request each, and anonymous
-            access allows about 60 an hour. A token raises the limit to 5,000 an
-            hour and batches requests.
+            <strong>No token:</strong> {formatInteger(count)} requests;
+            anonymous access allows about 60 per hour. Add a token for batching
+            and a higher limit.
           </Note>
         </div>
       ) : null}
@@ -582,8 +584,8 @@ export function ScanStep({
                 aria-hidden="true"
               />
               <span>
-                Scan failed: {scan.error}. Check the files and token, then try
-                again.
+                Scan failed: {scan.error}. Check your files and token, then
+                retry.
               </span>
             </span>
           </Note>
@@ -686,9 +688,10 @@ export function ResultsStep({
   const filtered = view !== null && view.length < results.length;
   const checked = results.length + errors.length;
   const byGroup = Object.groupBy(errors, (error) => errorGroup(error.error));
-  const groups = GROUP_ORDER.flatMap((group) =>
-    byGroup[group] ? [{ group, items: byGroup[group] }] : [],
-  );
+  const groups = GROUP_ORDER.map((group) => ({
+    group,
+    items: byGroup[group] ?? [],
+  })).filter(({ items }) => items.length > 0);
   // The counts row is the table filter: each count toggles the table to that
   // status. "Unreachable" shows the table empty on purpose and lists the
   // errors below.
@@ -699,7 +702,7 @@ export function ResultsStep({
     <div className="space-y-3">
       {restored ? (
         <p className="t-micro faint">
-          Restored from this tab's session. Scan again to refresh the dates.
+          Restored from this tab. Scan again for current dates.
         </p>
       ) : null}
       {cancelled || unprocessed > 0 ? (
@@ -723,7 +726,7 @@ export function ResultsStep({
         <div className="space-y-3">
           {filtered && view !== null ? (
             <p className="t-micro faint">
-              Downloads include only the {view.length} rows shown.
+              Downloads include {view.length} filtered rows.
             </p>
           ) : null}
           <div
@@ -758,7 +761,7 @@ export function ResultsStep({
               className="stat-filter"
               aria-pressed={filter === "unreachable"}
               aria-label="Filter to unreachable"
-              disabled={errors.length === 0}
+              disabled={errors.length === 0 && filter !== "unreachable"}
               onClick={() => toggle("unreachable")}
             >
               <span
@@ -809,7 +812,7 @@ export function ResultsStep({
         <header className="panel-head">
           <h2 className="panel-title">Repositories</h2>
         </header>
-        <div className="p-3">
+        <div className="panel-body">
           <RepoTable
             results={results}
             now={now}
@@ -823,8 +826,7 @@ export function ResultsStep({
       {errors.length ? (
         <Card title={`Unreachable (${errors.length})`}>
           <p className="hint mb-3">
-            Repository names come from your Markdown files. Check the names,
-            your token, or whether the repos still exist, then start a new scan.
+            Check the repository names, token and access, then scan again.
           </p>
           <ul className="mb-3 flex flex-wrap gap-1.5 t-micro">
             {groups.map(({ group, items }) => (
