@@ -1,5 +1,6 @@
 import { Copy, ExternalLink, Search, X } from "lucide-preact";
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useMemo, useState } from "preact/hooks";
+import { PAGE_SIZE, visibleCount } from "./page.ts";
 import { ageDays, bucket } from "../../src/core/classification.ts";
 import type { RepoRecord, StatusKey } from "../../src/core/types.ts";
 import { Button, Empty, Input, Badge, factOf, type Fact } from "./ui.tsx";
@@ -62,24 +63,40 @@ export function RepoTable({
   const [copied, setCopied] = useState<string | null>(null);
 
   const needle = query.trim().toLowerCase();
-  const rows =
-    filter === "unreachable"
-      ? []
-      : results
-          .filter(
-            (record) => filter === "all" || bucket(record, now) === filter,
-          )
-          .filter(
-            (record) =>
-              !needle ||
-              record.name.toLowerCase().includes(needle) ||
-              record.sources.some((source) =>
-                source.toLowerCase().includes(needle),
-              ),
-          )
-          .toSorted(
-            (a, b) => COMPARE[sort.key](a, b, now) * (sort.desc ? -1 : 1),
-          );
+  const rows = useMemo(
+    () =>
+      filter === "unreachable"
+        ? []
+        : results
+            .filter(
+              (record) => filter === "all" || bucket(record, now) === filter,
+            )
+            .filter(
+              (record) =>
+                !needle ||
+                record.name.toLowerCase().includes(needle) ||
+                record.sources.some((source) =>
+                  source.toLowerCase().includes(needle),
+                ),
+            )
+            .toSorted(
+              (a, b) => COMPARE[sort.key](a, b, now) * (sort.desc ? -1 : 1),
+            ),
+    [results, now, filter, needle, sort.key, sort.desc],
+  );
+  // A changed search, sort or result set starts at page one without a
+  // render-time state update. Exports still receive all filtered rows.
+  const pageKey = `${filter}\0${needle}\0${sort.key}\0${sort.desc}`;
+  const [pageState, setPageState] = useState({
+    key: pageKey,
+    results,
+    pages: 1,
+  });
+  const currentPages =
+    pageState.key === pageKey && pageState.results === results
+      ? pageState.pages
+      : 1;
+  const displayed = rows.slice(0, visibleCount(rows.length, currentPages));
   const selected = rows.find((record) => record.name === open) ?? null;
   // Keyed on content, not identity: `rows` is a new array on every render, and
   // reporting it on each render would loop through the parent.
@@ -147,7 +164,7 @@ export function RepoTable({
 
         {/* Phones: one card per repository, no horizontal scrolling. */}
         <ul className="repo-cards">
-          {rows.map((record) => {
+          {displayed.map((record) => {
             const fact = factOf(record, now);
             return (
               <li key={record.name}>
@@ -230,7 +247,7 @@ export function RepoTable({
               </tr>
             </thead>
             <tbody>
-              {rows.map((record) => {
+              {displayed.map((record) => {
                 const fact = factOf(record, now);
                 const selected = open === record.name;
                 return (
@@ -296,10 +313,24 @@ export function RepoTable({
           </table>
         </div>
 
+        {displayed.length < rows.length ? (
+          <Button
+            size="sm"
+            onClick={() =>
+              setPageState({ key: pageKey, results, pages: currentPages + 1 })
+            }
+          >
+            Show next {Math.min(PAGE_SIZE, rows.length - displayed.length)}{" "}
+            repositories
+          </Button>
+        ) : null}
         <p className="hint mt-1.5" aria-live="polite">
           {rows.length === results.length
             ? `${results.length} repositories`
             : `${rows.length} of ${results.length} repositories`}
+          {displayed.length < rows.length
+            ? ` · showing ${displayed.length}`
+            : ""}
           {copied && copied !== "all" ? ` · copied ${copied}` : ""}
         </p>
       </div>

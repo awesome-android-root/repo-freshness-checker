@@ -17,9 +17,11 @@ Workflow: **Import → Preview → Scan → Results**
 - **Monitor** progress, retries and rate limits. **Cancel** keeps every
   completed result and labels the run as incomplete.
 - **Results**: summary, sortable/searchable/filterable table, detail panel, and
-  an unreachable section with each real error. Results stay on the page beside
-  the scan, and the last finished run is restored for the tab's session, so a
-  refresh does not throw away a long scan.
+  an unreachable section with each real error. Large scans initially render 100
+  rows at a time; **Show next** reveals more without limiting search, copy or
+  report exports. Results stay on the page beside the scan, and the last
+  finished run is restored for the tab's session, so a refresh does not throw
+  away a long scan.
 - **Scan again** re-runs the same repositories in place; **Edit files** brings
   the import, file list and scan panel back.
 - **Download** the Markdown and/or standalone HTML report.
@@ -37,6 +39,11 @@ bun run format:check   # Bun's built-in formatter
 bun run web:build      # static production build -> dist/web
 bun run web:preview    # serve dist/web locally
 ```
+
+For a proxied dev/preview hostname, set `RFC_ALLOWED_HOSTS=your.trusted.host`
+(or a comma-separated list). Vite accepts localhost by default. Production builds
+do not ship source maps; set `RFC_WEB_SOURCEMAP=1` to emit hidden maps for
+private debugging, and avoid publishing those files.
 
 ## How scanning works
 
@@ -103,8 +110,9 @@ RFC_WEB_BASE=/repo-freshness-checker/ bun run web:build  # subpath hosting
 with `bun install --frozen-lockfile`, typechecks, lints, checks formatting,
 runs the tests and a Node 26 native-TypeScript smoke test, and builds.
 Pushes to `main` also deploy `dist/web` to Cloudflare Pages with Wrangler, on
-Node 26. Caching covers the Bun install cache and `node_modules` (keyed on
-`bun.lock`) and the Wrangler npm cache. To enable deployment, set:
+Node 26. CI reads the Bun version from `package.json` and uses the latest Node 26.x.
+Caching covers Bun downloads (keyed on version and `bun.lock`) and the
+Wrangler npm cache; dependencies are freshly installed from the frozen lockfile. To enable deployment, set:
 
 - secret `CLOUDFLARE_API_TOKEN`: an API token with the _Cloudflare Pages: Edit_
   permission,
