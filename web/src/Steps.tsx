@@ -761,7 +761,7 @@ export function ResultsStep({
               className="stat-filter"
               aria-pressed={filter === "unreachable"}
               aria-label="Filter to unreachable"
-              disabled={errors.length === 0}
+              disabled={errors.length === 0 && filter !== "unreachable"}
               onClick={() => toggle("unreachable")}
             >
               <span
@@ -812,7 +812,7 @@ export function ResultsStep({
         <header className="panel-head">
           <h2 className="panel-title">Repositories</h2>
         </header>
-        <div className="p-3">
+        <div className="panel-body">
           <RepoTable
             results={results}
             now={now}

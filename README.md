@@ -24,6 +24,10 @@ bun run web:preview
 
 For a trusted proxy hostname, set `RFC_ALLOWED_HOSTS=host.example` (comma-separated for several). Localhost works without it. Builds omit source maps; set `RFC_WEB_SOURCEMAP=1` to create hidden maps for private debugging. Don't publish those maps.
 
+## Interface
+
+The app uses system fonts and Lucide icons. UI tokens in `web/src/styles.css` define the light/dark palettes, 4–24 px spacing steps, 8 px panel radius and type scale. Panels share 16 px body padding; controls have consistent borders and at least 44 px touch targets. On phones, results sort with a select and repository details open beside the selected card; desktop sorting stays in the table headers.
+
 ## Scanning and tokens
 
 - A token enables GraphQL batches of up to 50 repositories, with up to five requests in flight. Missing repositories are reported individually.

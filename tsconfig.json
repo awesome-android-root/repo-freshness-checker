@@ -5,6 +5,8 @@
     "moduleResolution": "NodeNext",
     "lib": ["ES2026", "DOM"],
     "types": ["bun"],
+    "jsx": "react-jsx",
+    "jsxImportSource": "preact",
     "strict": true,
     "noImplicitAny": true,
     "strictNullChecks": true,

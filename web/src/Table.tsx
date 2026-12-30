@@ -1,5 +1,5 @@
 import { Copy, ExternalLink, Search, X } from "lucide-preact";
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { PAGE_SIZE, visibleCount } from "./page.ts";
 import { ageDays, bucket } from "../../src/core/classification.ts";
 import type { RepoRecord, StatusKey } from "../../src/core/types.ts";
@@ -29,6 +29,23 @@ const COMPARE: Record<
   status: (a, b, now) =>
     RANK[bucket(a, now) ?? "none"] - RANK[bucket(b, now) ?? "none"],
 };
+
+const MOBILE_SORT: ReadonlyArray<{
+  label: string;
+  key: SortKey;
+  desc: boolean;
+}> = [
+  { label: "Stalest first", key: "status", desc: false },
+  { label: "Reverse status", key: "status", desc: true },
+  { label: "Newest push", key: "pushed", desc: true },
+  { label: "Oldest push", key: "pushed", desc: false },
+  { label: "Oldest age", key: "age", desc: true },
+  { label: "Youngest age", key: "age", desc: false },
+  { label: "Name A–Z", key: "name", desc: false },
+  { label: "Name Z–A", key: "name", desc: true },
+  { label: "Most stars", key: "stars", desc: true },
+  { label: "Fewest stars", key: "stars", desc: false },
+];
 
 const COLUMNS: ReadonlyArray<readonly [SortKey, string, string]> = [
   ["name", "Repository", ""],
@@ -60,6 +77,7 @@ export function RepoTable({
     desc: false,
   });
   const [open, setOpen] = useState<string | null>(null);
+  const selectedMobileButton = useRef<HTMLButtonElement>(null);
   const [copied, setCopied] = useState<string | null>(null);
 
   const needle = query.trim().toLowerCase();
@@ -97,14 +115,10 @@ export function RepoTable({
       ? pageState.pages
       : 1;
   const displayed = rows.slice(0, visibleCount(rows.length, currentPages));
-  const selected = rows.find((record) => record.name === open) ?? null;
-  // Keyed on content, not identity: `rows` is a new array on every render, and
-  // reporting it on each render would loop through the parent.
-  const viewKey = rows.map((record) => record.name).join("\n");
+  const selected = displayed.find((record) => record.name === open) ?? null;
   useEffect(() => {
-    // `rows` is derived from `viewKey`; the key is the real dependency.
     onView?.(rows);
-  }, [viewKey]);
+  }, [rows, onView]);
 
   const copy = async (key: string, text: string): Promise<void> => {
     try {
@@ -162,6 +176,28 @@ export function RepoTable({
           </Button>
         </div>
 
+        <label className="mobile-sort label" htmlFor="mobile-sort">
+          Sort repositories
+          <select
+            id="mobile-sort"
+            className="field"
+            value={`${sort.key}:${sort.desc}`}
+            onChange={(event) => {
+              const choice = MOBILE_SORT.find(
+                ({ key, desc }) =>
+                  `${key}:${desc}` === event.currentTarget.value,
+              );
+              if (choice) setSort({ key: choice.key, desc: choice.desc });
+            }}
+          >
+            {MOBILE_SORT.map(({ label, key, desc }) => (
+              <option key={`${key}:${desc}`} value={`${key}:${desc}`}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+
         {/* Phones: one card per repository, no horizontal scrolling. */}
         <ul className="repo-cards">
           {displayed.map((record) => {
@@ -171,8 +207,14 @@ export function RepoTable({
                 <button
                   type="button"
                   className="repo-card"
+                  {...(open === record.name
+                    ? { ref: selectedMobileButton }
+                    : {})}
                   data-selected={open === record.name}
                   aria-expanded={open === record.name}
+                  aria-controls={
+                    open === record.name ? "mobile-repo-detail" : undefined
+                  }
                   onClick={() =>
                     setOpen(open === record.name ? null : record.name)
                   }
@@ -189,6 +231,20 @@ export function RepoTable({
                     <span>★ {fact.stars}</span>
                   </span>
                 </button>
+                {open === record.name ? (
+                  <div className="mobile-detail" id="mobile-repo-detail">
+                    <RepoDetails
+                      record={record}
+                      now={now}
+                      copied={copied === "detail"}
+                      onClose={() => {
+                        selectedMobileButton.current?.focus();
+                        setOpen(null);
+                      }}
+                      onCopy={() => void copy("detail", record.url)}
+                    />
+                  </div>
+                ) : null}
               </li>
             );
           })}
@@ -259,6 +315,8 @@ export function RepoTable({
                     tabIndex={0}
                     onClick={() => setOpen(selected ? null : record.name)}
                     onKeyDown={(event) => {
+                      // Let copy/link controls handle their own keyboard events.
+                      if (event.target !== event.currentTarget) return;
                       if (event.key === "Enter" || event.key === " ") {
                         event.preventDefault();
                         setOpen(selected ? null : record.name);
@@ -336,48 +394,71 @@ export function RepoTable({
       </div>
 
       {selected ? (
-        <aside
-          className="panel detail lg:flex-none"
-          aria-label={`Details for ${selected.name}`}
-        >
-          <header className="panel-head">
-            <h3 className="mono panel-title truncate" title={selected.name}>
-              {selected.name}
-            </h3>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="ml-auto px-1.5"
-              aria-label="Close details"
-              onClick={() => setOpen(null)}
-            >
-              <X size={14} aria-hidden="true" />
-            </Button>
-          </header>
-          <div className="panel-body">
-            <DetailBody record={selected} now={now} />
-            <div className="mt-3 flex flex-wrap gap-2">
-              <a
-                className="btn btn-sm"
-                href={selected.url}
-                target="_blank"
-                rel="noreferrer"
-              >
-                <ExternalLink size={13} aria-hidden="true" />
-                Open on GitHub
-              </a>
-              <Button
-                size="sm"
-                onClick={() => void copy("detail", selected.url)}
-              >
-                <Copy size={13} aria-hidden="true" />
-                {copied === "detail" ? "Copied" : "Copy URL"}
-              </Button>
-            </div>
-          </div>
-        </aside>
+        <div className="detail lg:flex-none">
+          <RepoDetails
+            record={selected}
+            now={now}
+            copied={copied === "detail"}
+            onClose={() => setOpen(null)}
+            onCopy={() => void copy("detail", selected.url)}
+          />
+        </div>
       ) : null}
     </div>
+  );
+}
+
+function RepoDetails({
+  record,
+  now,
+  copied,
+  onClose,
+  onCopy,
+}: {
+  record: RepoRecord;
+  now: Date;
+  copied: boolean;
+  onClose: () => void;
+  onCopy: () => void;
+}) {
+  return (
+    <aside
+      className="panel detail-panel"
+      aria-label={`Details for ${record.name}`}
+    >
+      <header className="panel-head">
+        <h3 className="mono panel-title truncate" title={record.name}>
+          {record.name}
+        </h3>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="ml-auto px-1.5"
+          aria-label="Close details"
+          onClick={onClose}
+        >
+          <X size={14} aria-hidden="true" />
+        </Button>
+      </header>
+      <div className="panel-body">
+        <DetailBody record={record} now={now} />
+        <div className="mt-3 flex flex-wrap gap-2">
+          <a
+            className="btn btn-sm"
+            href={record.url}
+            target="_blank"
+            rel="noreferrer"
+          >
+            <ExternalLink size={13} aria-hidden="true" />
+            Open on GitHub
+          </a>
+          <Button size="sm" onClick={onCopy}>
+            <Copy size={13} aria-hidden="true" />
+            {copied ? "Copied" : "Copy URL"}
+          </Button>
+        </div>
+      </div>
+    </aside>
   );
 }
 

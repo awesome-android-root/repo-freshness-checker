@@ -149,6 +149,8 @@ export function App() {
   const doneTotal = done?.total ?? restored?.total ?? 0;
   const doneResult = done?.result ?? restored?.result ?? null;
   const hasResults = doneResult !== null;
+  // Keep the report clock stable across UI updates; a new run gets a new date.
+  const resultsNow = useMemo(() => new Date(), [doneResult]);
 
   // While a scan runs, or once results exist, the import/files row collapses to
   // a summary so the results stay on screen. "Edit files" expands it again; it
@@ -240,8 +242,8 @@ export function App() {
   return (
     <div className="min-h-dvh">
       <header className="bar">
-        <div className="mx-auto flex max-w-[1180px] items-center gap-x-2 px-3 py-2 sm:px-6 sm:py-2.5">
-          <h1 className="min-w-0 truncate text-[14px] font-semibold tracking-tight sm:text-[15px]">
+        <div className="mx-auto flex max-w-[1200px] items-center gap-x-3 px-4 py-3 sm:px-6">
+          <h1 className="min-w-0 truncate text-[16px] font-semibold tracking-tight sm:text-[18px]">
             Repo Freshness Checker
           </h1>
           <span className="mono faint hidden shrink-0 text-[11px] sm:inline">
@@ -285,7 +287,7 @@ export function App() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-[1180px] space-y-3 px-3 py-4 sm:px-6">
+      <main className="mx-auto max-w-[1200px] space-y-4 px-4 py-5 sm:px-6 sm:py-7">
         {online ? null : (
           <Note tone="warn">
             Offline. Scanning needs a connection to GitHub.
@@ -310,7 +312,7 @@ export function App() {
 
         {showSetup ? (
           <>
-            <div className="grid gap-3 lg:grid-cols-2 lg:items-start">
+            <div className="grid gap-4 lg:grid-cols-2 lg:items-start">
               <ImportStep
                 disabled={running}
                 onFiles={(files) => void ingest(files)}
@@ -336,7 +338,7 @@ export function App() {
           </>
         ) : (
           <div className="panel">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3.5 py-2">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
               <p className="t-meta">
                 <span className="mono">{model.docs.length}</span> file
                 {model.docs.length === 1 ? "" : "s"} ·{" "}
@@ -389,7 +391,7 @@ export function App() {
             errors={doneResult.errors}
             total={doneTotal}
             cancelled={doneResult.cancelled}
-            now={new Date()}
+            now={resultsNow}
             view={view}
             onView={setView}
             restored={done === null && !running}

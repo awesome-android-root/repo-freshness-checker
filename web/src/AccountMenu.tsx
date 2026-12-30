@@ -217,7 +217,7 @@ export function AccountMenu({
               className="field mono min-w-0 flex-1"
               autoComplete="off"
               spellcheck={false}
-              placeholder="ghp_…"
+              placeholder="Paste your token"
               value={draft}
               onInput={(event) => setDraft(event.currentTarget.value)}
             />
@@ -237,7 +237,7 @@ export function AccountMenu({
           </div>
           <p className="hint mt-1.5">
             Stored for this tab; sent only to{" "}
-            <span className="mono">api.github.com</span> exclusively.
+            <span className="mono">api.github.com</span>.
           </p>
 
           <div className="mt-2.5 flex flex-wrap gap-2">
