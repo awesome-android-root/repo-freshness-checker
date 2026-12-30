@@ -10,7 +10,7 @@ const TOP_LEVEL_ROUTES = new Set(
   ),
 );
 
-const TRAILING_PUNCTUATION = /[.,;:!?'"`\)\]\}]+$/;
+const TRAILING_PUNCTUATION = /[.,;:!?'"`)\]}]+$/;
 
 const validOwner = (owner: string): boolean =>
   owner.length <= 39 && !TOP_LEVEL_ROUTES.has(owner.toLowerCase());

@@ -30,8 +30,10 @@ Workflow: **Import → Preview → Scan → Results**
 bun install
 bun run web:dev        # Vite dev server on http://localhost:5173
 bun test               # unit tests
-bun run typecheck      # tsc: app + tests (strict), and the web app (DOM + JSX)
-bun run format:check   # bun's built-in formatter
+bun run node:smoke     # Node 26 runs the erasable TypeScript core directly
+bun run typecheck      # Bun 1.5 checker (TypeScript 7.1): core/tests and web
+bun run lint           # Bun 1.5 built-in linter
+bun run format:check   # Bun's built-in formatter
 bun run web:build      # static production build -> dist/web
 bun run web:preview    # serve dist/web locally
 ```
@@ -98,7 +100,8 @@ RFC_WEB_BASE=/repo-freshness-checker/ bun run web:build  # subpath hosting
 ```
 
 `.github/workflows/deploy.yml` runs on every push and pull request: it installs
-with `bun install --frozen-lockfile`, typechecks, runs the tests, and builds.
+with `bun install --frozen-lockfile`, typechecks, lints, checks formatting,
+runs the tests and a Node 26 native-TypeScript smoke test, and builds.
 Pushes to `main` also deploy `dist/web` to Cloudflare Pages with Wrangler, on
 Node 26. Caching covers the Bun install cache and `node_modules` (keyed on
 `bun.lock`) and the Wrangler npm cache. To enable deployment, set:

@@ -9,6 +9,8 @@
  */
 const VERSION = "__VERSION__";
 const CACHE = `rfc-${VERSION}`;
+// This identifier is replaced with a JSON array by the Vite build plugin.
+/* global __PRECACHE__ */
 const PRECACHE = __PRECACHE__;
 const SHELL = PRECACHE[0];
 
